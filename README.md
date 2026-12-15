@@ -1,1 +1,128 @@
-# DSE-AI-Agent
+# DSE AI Agent
+
+An AI agent that writes a daily market brief for the **Dhaka Stock Exchange (DSE)**. It collects the day's prices and corporate disclosures, computes market metrics in Python, then uses **Anthropic Claude** with tool calls to dig into the top movers before writing a Markdown report. A Streamlit dashboard shows the results, and GitHub Actions runs the pipeline every trading day.
+
+![Python](https://img.shields.io/badge/Python-3.11-blue) ![Claude](https://img.shields.io/badge/LLM-Claude%20Sonnet-orange) ![Streamlit](https://img.shields.io/badge/Dashboard-Streamlit-red)
+
+## Problem
+
+DSE publishes prices and hundreds of disclosures (dividends, AGM dates, regulatory notices) every session, but there is no simple daily view that ties price moves to the news behind them. Retail investors and analysts end up reading raw tables and scrolling news feeds by hand. This project automates that first pass: what moved, how broad the move was, and which disclosures might explain it.
+
+## Method
+
+1. **Collect** (`scraper.py`). Pulls the full price snapshot and the news feed from DSE's public JSON endpoints, with HTML fallbacks. Data is cleaned, stamped with the Dhaka trading date, and appended atomically to CSV masters. Closed days and holidays are detected and skipped.
+2. **Compute** (`agent.py`). All numbers are computed in pandas first: breadth (advancers, decliners, unchanged), turnover, top gainers, losers and turnover leaders.
+3. **Investigate** (`agent.py`). Claude receives the pre-computed JSON and can call two tools: technicals (RSI-14 with Wilder smoothing, volume ratio) and company news lookup. The system prompt requires every figure in the brief to come from the JSON or a tool output, which keeps the model from inventing numbers.
+4. **Publish** (`dashboard.py`, GitHub Actions). The brief is saved as Markdown, committed back to the repo by the daily workflow, and shown in a Streamlit dashboard with price charts and news.
+
+## Results: one-day backtest
+
+The agent does not issue buy or sell calls, so the backtest scores its own Day 1 rankings on the next day's close (picks from 25 Nov 2026, scored on 26 Nov 2026; equal weight, no costs). Details are in [`backtest/`](backtest/results_2026-11-25_to_26.md).
+
+| Ranking | Hit rate | Avg next-day return | vs benchmark |
+|---|---|---|---|
+| Top 5 gainers (momentum) | 2/5 | +0.56% | +0.29 pts |
+| Top 5 turnover leaders | 2/5 | +0.38% | +0.11 pts |
+| Top 5 losers (contrarian) | 2/5 | -0.08% | -0.36 pts |
+| Benchmark: all 35 stocks, equal weight | 57% up | +0.27% | |
+
+**Caveat:** one day and five stocks per list is far too little to be statistically meaningful. Treat this as a smoke test of the pipeline, not evidence that any rule works. A multi-month backtest is the next step.
+
+## Project layout
+
+```text
+dse-ai-agent/
+├── .github/workflows/daily_dse_pipeline.yml   # Sun–Thu 09:00 UTC (15:00 Asia/Dhaka) + manual runs
+├── data/                                      # CSV masters + daily briefs (tracked in git)
+│   ├── dse_daily_trades.csv
+│   ├── dse_daily_news.csv
+│   ├── latest_brief.md
+│   └── brief_YYYY-MM-DD.md
+├── backtest/                                  # one-day backtest script, data and results
+├── scraper.py
+├── agent.py
+├── dashboard.py
+├── requirements.txt
+└── .env.example
+```
+
+## Data sources
+
+As of November 2026, `dsebd.org` redirects to the new site, `dse.com.bd`. The old `latest_share_price_scroll_l.php` URL there now returns HTTP 410. The new price table is drawn in the browser by JavaScript, so it cannot be scraped as HTML. The scraper therefore uses these sources, in this order:
+
+| Data | Primary | Fallback |
+|---|---|---|
+| Prices | `https://www.dse.com.bd/api/live/snapshot` (JSON) | `https://old.dsebd.org/latest_share_price_scroll_l.php` (HTML table parsed with BeautifulSoup) |
+| News / disclosures | `https://www.dse.com.bd/api/live/news/browse?cursor=…` (JSON, paginated) | `https://www.dse.com.bd/news` (Next.js payload parsed with BeautifulSoup) |
+
+Both price sources were checked against each other on 26 Nov 2026. All 395 main-board securities matched exactly on LTP, HIGH, LOW, CLOSEP, YCP, CHANGE, TRADE, VALUE_MN and VOLUME.
+
+How the data is handled:
+
+- Numbers are cleaned: commas are removed, and `--` or `-` becomes `0.0`.
+- `CHANGE` is `LTP − YCP`, which is the DSE convention. A security that did not trade (LTP = 0) gets a change of 0.
+- `PCT_CHANGE` is `CHANGE / YCP × 100`. When YCP is 0, it is set to 0.0.
+- Every row gets a `DATE` column with the trading date in **Asia/Dhaka (UTC+6)**, even when the job runs on a UTC machine.
+- Writes are atomic (temp file + rename). Re-running on the same day replaces that day's rows and never duplicates them.
+- On a **closed day** (Friday, Saturday, a holiday, or a source that still shows the previous session) the scraper logs `MARKET CLOSED: …` and exits with code 0. It leaves the CSVs untouched.
+- `python scraper.py --force` stores whatever session DSE is showing, under that session's own date. This is useful for backfilling after a missed run.
+
+## Model note
+
+The spec asked for `claude-sonnet-4-20250514`. **Anthropic retired that model on 15 June 2026**, so calls to it now fail. The agent defaults to the current Sonnet, **`claude-sonnet-5-5`**. You can change it with the `ANTHROPIC_MODEL` environment variable, or with a GitHub repository variable of the same name.
+
+**`temperature=0.2` is not sent.** Current models, and the API version the current `anthropic` SDK (2.x) uses, reject any `temperature`, `top_p` or `top_k` value with a 400 error. Accuracy comes from the system prompt instead: every figure must come from the pre-computed JSON or from tool outputs. You can also set `ANTHROPIC_EFFORT` (`low` … `max`) to trade depth against cost.
+
+The agent also enables Anthropic's server-side **refusal fallback** (`fallbacks="default"`). If a safety classifier ever declines a request, the API re-runs it on a fallback model instead of failing the daily run. Set `ANTHROPIC_FALLBACKS=off` to turn this off.
+
+## 1. Local setup
+
+```bash
+git clone https://github.com/nazrulislam3626/DSE-AI-Agent.git
+cd DSE-AI-Agent
+python3.11 -m venv .venv
+source .venv/bin/activate            # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+
+cp .env.example .env                 # then put your key in .env
+# ANTHROPIC_API_KEY=sk-ant-...
+
+python scraper.py                    # on a closed day: python scraper.py --force
+python agent.py                      # writes data/latest_brief.md + data/brief_<date>.md
+streamlit run dashboard.py           # http://localhost:8501
+```
+
+`agent.py` options:
+
+- `--date YYYY-MM-DD` analyses a stored date other than the latest.
+- `--force` regenerates a brief that already exists.
+
+Without an API key, the agent still writes a brief with the metrics only, and exits with code 1.
+
+### Indicators
+
+- **RSI-14** uses Wilder smoothing on the closing price. It needs at least 15 stored sessions, so until the CSV has three weeks of history the tool reports "insufficient history" rather than guessing.
+- **Volume ratio** is the latest volume divided by the average volume of the previous `days` sessions.
+- **Breadth** counts traded securities by the sign of `CHANGE`.
+
+## 2. GitHub Actions (automated daily run)
+
+1. Push this folder to a GitHub repository. The workflow must be at `.github/workflows/daily_dse_pipeline.yml` in the repository root.
+2. Add your API key: **Settings → Secrets and variables → Actions → New repository secret**, with name `ANTHROPIC_API_KEY` and your key as the value.
+3. Optional: under the **Variables** tab, add `ANTHROPIC_MODEL` to override the model.
+4. Check **Settings → Actions → General → Workflow permissions**. If your organization restricts it, choose **Read and write permissions**. The workflow already declares `contents: write`.
+5. Test it: **Actions → Daily DSE AI Pipeline → Run workflow**. Tick **force** on a non-trading day.
+
+The schedule `0 9 * * 0-4` runs at 09:00 UTC (15:00 in Dhaka), Sunday to Thursday, about an hour after the 14:00 close. GitHub can delay scheduled runs by several minutes at busy times. In public repositories, GitHub also turns off scheduled workflows after 60 days without repository activity. If that happens, re-enable the workflow from the Actions tab.
+
+## 3. Deploy the dashboard to Streamlit Community Cloud
+
+1. Go to <https://share.streamlit.io> and sign in with GitHub.
+2. Click **Create app**, pick your repository and branch, and set the main file to `dashboard.py`.
+3. Deploy. The dashboard reads the CSVs and briefs from the repo, so each daily commit from the workflow shows up automatically when the app restarts or reruns.
+
+The dashboard doesn't need the API key. Only `agent.py` uses it.
+
+## Disclaimer
+
+The data comes from the Dhaka Stock Exchange's public website. The AI commentary is written from that data and is **not investment advice**.
