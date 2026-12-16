@@ -111,7 +111,7 @@ Without an API key, the agent still writes a brief with the metrics only, and ex
 ## 2. GitHub Actions (automated daily run)
 
 1. Push this folder to a GitHub repository. The workflow must be at `.github/workflows/daily_dse_pipeline.yml` in the repository root.
-2. Add your API key: **Settings → Secrets and variables → Actions → New repository secret**, with name `ANTHROPIC_API_KEY` and your key as the value.
+2. Add your API key: **Settings → Secrets and variables → Actions → New repository secret**, with name `DSE_NAZRUL` (or `ANTHROPIC_API_KEY`) and your key as the value. The workflow reads `DSE_NAZRUL` first and falls back to `ANTHROPIC_API_KEY`.
 3. Optional: under the **Variables** tab, add `ANTHROPIC_MODEL` to override the model.
 4. Check **Settings → Actions → General → Workflow permissions**. If your organization restricts it, choose **Read and write permissions**. The workflow already declares `contents: write`.
 5. Test it: **Actions → Daily DSE AI Pipeline → Run workflow**. Tick **force** on a non-trading day.
