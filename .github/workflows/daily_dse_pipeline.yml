@@ -9,7 +9,7 @@ on:
       force:
         description: "Force: store the latest session and regenerate the brief even if not today"
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: write
