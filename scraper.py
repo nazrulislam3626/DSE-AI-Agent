@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import re
 import sys
 import time
@@ -448,6 +449,16 @@ def append_dedup_by_date(new_df: pd.DataFrame, path: Path, columns: list[str],
     return len(new_df)
 
 
+def gha_annotation(level: str, message: str) -> None:
+    """Show a message on the GitHub Actions run summary (no-op outside Actions)."""
+    if os.getenv("GITHUB_ACTIONS") == "true":
+        print(f"::{level}::{message}", flush=True)
+
+
+def gha_notice(message: str) -> None:
+    gha_annotation("notice", message)
+
+
 # --------------------------------------------------------------------------- #
 # Main
 # --------------------------------------------------------------------------- #
@@ -460,20 +471,32 @@ def main(argv: list[str] | None = None) -> int:
     now = dhaka_now()
     log.info("Run started at %s (Asia/Dhaka).", now.strftime("%Y-%m-%d %H:%M:%S %Z"))
 
+    # First run: with no price history yet, a holiday or weekend run would leave
+    # data/ empty and the dashboard blank. Seed it with the latest session the
+    # source reports (tagged with that session's own date) instead.
+    force = args.force
+    if not force and (not TRADES_CSV.exists() or TRADES_CSV.stat().st_size == 0):
+        log.info("No price history in %s yet - storing the latest available session.",
+                 TRADES_CSV.name)
+        force = True
+
     # DSE trades Sunday-Thursday. Friday = 4, Saturday = 5 in Python's weekday().
-    if not args.force and now.weekday() in (4, 5):
+    if not force and now.weekday() in (4, 5):
         log.info("MARKET CLOSED: %s is a %s (DSE weekend). Nothing to do; CSVs untouched.",
                  now.strftime("%Y-%m-%d"), now.strftime("%A"))
+        gha_notice(f"DSE closed on {now:%Y-%m-%d} ({now:%A}); no new data stored.")
         return 0
 
     session = build_session()
     try:
-        trades = scrape_prices(session, args.force)
+        trades = scrape_prices(session, force)
     except MarketClosedError as exc:
         log.info("MARKET CLOSED: %s CSVs untouched.", exc)
+        gha_notice(f"{exc} No new data stored (run with force to store the latest session).")
         return 0
     except Exception as exc:  # noqa: BLE001
         log.error("Price scraping failed on all sources: %s. CSVs untouched.", exc)
+        gha_annotation("error", f"Price scraping failed on all DSE sources: {exc}")
         return 1
 
     if trades.empty or trades["TRADE"].sum() == 0:

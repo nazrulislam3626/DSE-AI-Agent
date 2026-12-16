@@ -531,6 +531,12 @@ def save_brief(markdown: str, date: str, meta: dict[str, Any]) -> None:
     log.info("Saved %s and brief_%s.md", LATEST_BRIEF.name, date)
 
 
+def gha_annotation(level: str, message: str) -> None:
+    """Show a message on the GitHub Actions run summary (no-op outside Actions)."""
+    if os.getenv("GITHUB_ACTIONS") == "true":
+        print(f"::{level}::{message}", flush=True)
+
+
 # --------------------------------------------------------------------------- #
 # Main
 # --------------------------------------------------------------------------- #
@@ -543,8 +549,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         trades = load_trades()
     except FileNotFoundError as exc:
-        log.error("%s", exc)
-        return 1
+        # Nothing scraped yet (e.g. the first run fell on a holiday): not an error.
+        log.warning("%s Nothing to analyse.", exc)
+        gha_annotation("warning", "No trade data yet, so no brief was generated.")
+        return 0
     news = load_news()
 
     date = args.date or str(trades["DATE"].max())
@@ -565,6 +573,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if not os.getenv("ANTHROPIC_API_KEY"):
         log.error("ANTHROPIC_API_KEY is not set; writing a metrics-only brief.")
+        gha_annotation("error", "ANTHROPIC_API_KEY is not set. Add a repository secret named exactly "
+                       "ANTHROPIC_API_KEY (Settings > Secrets and variables > Actions). "
+                       "A metrics-only brief was saved instead.")
         save_brief(deterministic_brief(summary, "ANTHROPIC_API_KEY not set"), date, {"model": "none"})
         return 1
 
@@ -577,6 +588,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except anthropic.APIStatusError as exc:
         log.error("Anthropic API error %s: %s", exc.status_code, exc.message)
+        gha_annotation("error", f"Anthropic API error {exc.status_code}"
+                       + (" - check that the ANTHROPIC_API_KEY secret is a valid key." if exc.status_code in (401, 403) else ""))
         save_brief(deterministic_brief(summary, f"API error {exc.status_code}"), date, {"model": MODEL})
         return 1
     except RuntimeError as exc:
