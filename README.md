@@ -2,7 +2,9 @@
 
 An AI agent that writes a daily market brief for the **Dhaka Stock Exchange (DSE)**. It collects the day's prices and corporate disclosures, computes market metrics in Python, then uses **Anthropic Claude** with tool calls to dig into the top movers before writing a Markdown report. A Streamlit dashboard shows the results, and GitHub Actions runs the pipeline every trading day.
 
-![Python](https://img.shields.io/badge/Python-3.11-blue) ![Claude](https://img.shields.io/badge/LLM-Claude%20Sonnet-orange) ![Streamlit](https://img.shields.io/badge/Dashboard-Streamlit-red)
+![Python](https://img.shields.io/badge/Python-3.11-blue) ![Claude](https://img.shields.io/badge/LLM-Claude%20Sonnet-orange) ![Streamlit](https://img.shields.io/badge/Dashboard-Streamlit-red) ![Daily run](https://github.com/nazrulislam3626/DSE-AI-Agent/actions/workflows/daily_dse_pipeline.yml/badge.svg)
+
+![Streamlit dashboard for 15 Dec 2026](docs/dashboard.png)
 
 ## Problem
 
@@ -38,6 +40,7 @@ dse-ai-agent/
 │   ├── dse_daily_news.csv
 │   ├── latest_brief.md
 │   └── brief_YYYY-MM-DD.md
+├── docs/dashboard.png                         # README screenshot
 ├── backtest/                                  # one-day backtest script, data and results
 ├── scraper.py
 ├── agent.py
@@ -125,4 +128,4 @@ The dashboard doesn't need the API key. Only `agent.py` uses it.
 
 ## Disclaimer
 
-The data comes from the Dhaka Stock Exchange's public website. The AI commentary is written from that data and is **not investment advice**.
+The data comes from the Dhaka Stock Exchange's public website. The AI commentary is written from that data and is **not investment advice**. This is a personal project built on public data; it is not affiliated with, or endorsed by, the Dhaka Stock Exchange or the Bangladesh Securities and Exchange Commission, and the views are the author's own.
