@@ -1,6 +1,6 @@
 # DSE Daily Market Brief - 2026-12-15
 
-> AI commentary unavailable (ANTHROPIC_API_KEY not set). Figures below are computed directly from the data.
+> AI commentary unavailable (API error 401). Figures below are computed directly from the data.
 
 ## Market Breadth & Turnover
 - Total turnover: **BDT 12,979.64 mn**
@@ -38,4 +38,4 @@
 _Data-driven summary, not investment advice._
 
 ---
-<sub>Generated 2026-12-16 22:47 +06 · model: none · tool calls: 0 · source: DSE via dse_daily_trades.csv / dse_daily_news.csv</sub>
+<sub>Generated 2026-12-16 22:54 +06 · model: claude-sonnet-5-5 · tool calls: 0 · source: DSE via dse_daily_trades.csv / dse_daily_news.csv</sub>
