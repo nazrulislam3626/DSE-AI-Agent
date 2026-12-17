@@ -1,41 +1,41 @@
-# DSE Daily Market Brief - 2026-12-15
+# DSE Daily Market Brief - 2026-12-17
 
 > AI commentary unavailable (API error 400). Figures below are computed directly from the data.
 
 ## Market Breadth & Turnover
-- Total turnover: **BDT 12,979.64 mn**
-- Trades: 308,161 | Volume: 364,658,000
-- Advancers 172 / Decliners 150 / Unchanged 57
-- Top 10 names took 24.32% of turnover
+- Total turnover: **BDT 11,096.89 mn**
+- Trades: 289,305 | Volume: 305,129,455
+- Advancers 110 / Decliners 206 / Unchanged 64
+- Top 10 names took 21.71% of turnover
 
 ## Top Gainers
 | TRADING_CODE | LTP | CHANGE | PCT_CHANGE | VALUE_MN |
 |---|---|---|---|---|
-| EASTERNINS | 67.1 | 6.1 | 10.0 | 70.42 |
-| SUMITPOWER | 17.7 | 1.6 | 9.94 | 176.55 |
-| ASIAINS | 59.8 | 5.4 | 9.93 | 307.08 |
-| AIL | 25.1 | 2.2 | 9.61 | 7.26 |
-| DOREENPWR | 43.8 | 3.8 | 9.5 | 266.0 |
+| UNIONINS | 54.1 | 4.9 | 9.96 | 123.07 |
+| CENTRALINS | 59.7 | 5.4 | 9.94 | 270.63 |
+| KARNAPHULI | 62.0 | 5.6 | 9.93 | 217.88 |
+| AIBL1STIMF | 7.2 | 0.6 | 9.09 | 41.82 |
+| MIDASFIN | 4.8 | 0.4 | 9.09 | 3.07 |
 
 ## Top Losers
 | TRADING_CODE | LTP | CHANGE | PCT_CHANGE | VALUE_MN |
 |---|---|---|---|---|
-| APEXSPINN | 436.8 | -41.1 | -8.6 | 72.51 |
-| ICBAMCL2ND | 14.1 | -1.2 | -7.84 | 52.23 |
-| BENGALWTL | 25.0 | -2.1 | -7.75 | 25.72 |
-| HWAWELLTEX | 95.2 | -7.2 | -7.03 | 231.77 |
-| BNIPLC | 174.3 | -9.0 | -4.91 | 104.43 |
+| ANLIMAYARN | 29.7 | -3.3 | -10.0 | 7.69 |
+| DAFODILCOM | 183.6 | -16.5 | -8.25 | 144.96 |
+| BDTHAIFOOD | 20.4 | -1.3 | -5.99 | 27.31 |
+| NRBBANK | 6.3 | -0.4 | -5.97 | 2.92 |
+| PRIMETEX | 16.1 | -1.0 | -5.85 | 0.48 |
 
 ## Turnover Leaders
 | TRADING_CODE | LTP | CHANGE | PCT_CHANGE | VALUE_MN |
 |---|---|---|---|---|
-| MALEKSPIN | 82.1 | 3.7 | 4.72 | 503.82 |
-| ITC | 60.0 | 0.6 | 1.01 | 414.42 |
-| SIMTEX | 36.8 | 1.0 | 2.79 | 351.78 |
-| ASIATICLAB | 136.5 | -4.2 | -2.99 | 318.84 |
-| ASIAINS | 59.8 | 5.4 | 9.93 | 307.08 |
+| RUNNERAUTO | 57.2 | 0.0 | 0.0 | 272.91 |
+| CENTRALINS | 59.7 | 5.4 | 9.94 | 270.63 |
+| ASIATICLAB | 133.0 | -3.5 | -2.56 | 264.11 |
+| IPDC | 30.0 | 0.8 | 2.74 | 259.88 |
+| SUMITPOWER | 19.0 | 1.3 | 7.34 | 251.61 |
 
 _Data-driven summary, not investment advice._
 
 ---
-<sub>Generated 2026-12-17 01:16 +06 · model: claude-sonnet-5-5 · tool calls: 0 · source: DSE via dse_daily_trades.csv / dse_daily_news.csv</sub>
+<sub>Generated 2026-12-17 21:35 +06 · model: claude-sonnet-5-5 · tool calls: 0 · source: DSE via dse_daily_trades.csv / dse_daily_news.csv</sub>
