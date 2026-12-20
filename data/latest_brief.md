@@ -1,41 +1,41 @@
-# DSE Daily Market Brief - 2026-12-17
+# DSE Daily Market Brief - 2026-12-20
 
 > AI commentary unavailable (API error 400). Figures below are computed directly from the data.
 
 ## Market Breadth & Turnover
-- Total turnover: **BDT 11,096.89 mn**
-- Trades: 289,305 | Volume: 305,129,455
-- Advancers 110 / Decliners 206 / Unchanged 64
-- Top 10 names took 21.71% of turnover
+- Total turnover: **BDT 8,918.82 mn**
+- Trades: 244,663 | Volume: 251,151,519
+- Advancers 101 / Decliners 232 / Unchanged 48
+- Top 10 names took 26.5% of turnover
 
 ## Top Gainers
 | TRADING_CODE | LTP | CHANGE | PCT_CHANGE | VALUE_MN |
 |---|---|---|---|---|
-| UNIONINS | 54.1 | 4.9 | 9.96 | 123.07 |
-| CENTRALINS | 59.7 | 5.4 | 9.94 | 270.63 |
-| KARNAPHULI | 62.0 | 5.6 | 9.93 | 217.88 |
-| AIBL1STIMF | 7.2 | 0.6 | 9.09 | 41.82 |
-| MIDASFIN | 4.8 | 0.4 | 9.09 | 3.07 |
+| IFILISLMF1 | 6.4 | 0.5 | 8.47 | 36.1 |
+| PLFSL | 1.4 | 0.1 | 7.69 | 0.11 |
+| GQBALLPEN | 654.0 | 45.6 | 7.5 | 94.36 |
+| BEXIMCO | 23.8 | 1.3 | 5.78 | 209.72 |
+| AIBL1STIMF | 7.6 | 0.4 | 5.56 | 39.97 |
 
 ## Top Losers
 | TRADING_CODE | LTP | CHANGE | PCT_CHANGE | VALUE_MN |
 |---|---|---|---|---|
-| ANLIMAYARN | 29.7 | -3.3 | -10.0 | 7.69 |
-| DAFODILCOM | 183.6 | -16.5 | -8.25 | 144.96 |
-| BDTHAIFOOD | 20.4 | -1.3 | -5.99 | 27.31 |
-| NRBBANK | 6.3 | -0.4 | -5.97 | 2.92 |
-| PRIMETEX | 16.1 | -1.0 | -5.85 | 0.48 |
+| SIMTEX | 33.6 | -3.2 | -8.7 | 368.75 |
+| HWAWELLTEX | 87.0 | -7.0 | -7.45 | 96.01 |
+| ICBAMCL2ND | 12.8 | -0.8 | -5.88 | 25.92 |
+| ATLASBANG | 68.1 | -4.2 | -5.81 | 0.74 |
+| SUMITPOWER | 18.0 | -1.0 | -5.26 | 124.22 |
 
 ## Turnover Leaders
 | TRADING_CODE | LTP | CHANGE | PCT_CHANGE | VALUE_MN |
 |---|---|---|---|---|
-| RUNNERAUTO | 57.2 | 0.0 | 0.0 | 272.91 |
-| CENTRALINS | 59.7 | 5.4 | 9.94 | 270.63 |
-| ASIATICLAB | 133.0 | -3.5 | -2.56 | 264.11 |
-| IPDC | 30.0 | 0.8 | 2.74 | 259.88 |
-| SUMITPOWER | 19.0 | 1.3 | 7.34 | 251.61 |
+| SIMTEX | 33.6 | -3.2 | -8.7 | 368.75 |
+| DOMINAGE | 83.5 | 1.1 | 1.33 | 280.19 |
+| ASIAINS | 60.7 | -0.1 | -0.16 | 269.02 |
+| MALEKSPIN | 79.1 | -1.6 | -1.98 | 256.68 |
+| CENTRALINS | 61.7 | 2.0 | 3.35 | 227.67 |
 
 _Data-driven summary, not investment advice._
 
 ---
-<sub>Generated 2026-12-17 21:35 +06 · model: claude-sonnet-5-5 · tool calls: 0 · source: DSE via dse_daily_trades.csv / dse_daily_news.csv</sub>
+<sub>Generated 2026-12-20 21:02 +06 · model: claude-sonnet-5-5 · tool calls: 0 · source: DSE via dse_daily_trades.csv / dse_daily_news.csv</sub>
