@@ -38,4 +38,4 @@
 _Data-driven summary, not investment advice._
 
 ---
-<sub>Generated 2026-12-20 21:02 +06 · model: claude-sonnet-5-5 · tool calls: 0 · source: DSE via dse_daily_trades.csv / dse_daily_news.csv</sub>
+<sub>Generated 2026-12-22 00:35 +06 · model: claude-sonnet-5-5 · tool calls: 0 · source: DSE via dse_daily_trades.csv / dse_daily_news.csv</sub>
