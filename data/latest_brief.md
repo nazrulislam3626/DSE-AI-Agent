@@ -1,41 +1,41 @@
-# DSE Daily Market Brief - 2026-12-23
+# DSE Daily Market Brief - 2026-12-24
 
 > AI commentary unavailable (API error 400). Figures below are computed directly from the data.
 
 ## Market Breadth & Turnover
-- Total turnover: **BDT 9,188.79 mn**
-- Trades: 248,287 | Volume: 295,894,311
-- Advancers 118 / Decliners 213 / Unchanged 50
-- Top 10 names took 24.66% of turnover
+- Total turnover: **BDT 7,800.60 mn**
+- Trades: 227,603 | Volume: 215,410,227
+- Advancers 105 / Decliners 224 / Unchanged 48
+- Top 10 names took 25.46% of turnover
 
 ## Top Gainers
 | TRADING_CODE | LTP | CHANGE | PCT_CHANGE | VALUE_MN |
 |---|---|---|---|---|
-| ORIONINFU | 219.6 | 19.9 | 9.96 | 165.07 |
-| APEXTANRY | 89.6 | 8.0 | 9.8 | 3.53 |
-| FEDERALINS | 31.7 | 2.8 | 9.69 | 242.22 |
-| FINEFOODS | 511.9 | 39.6 | 8.38 | 85.24 |
-| IFIC1STMF | 3.9 | 0.3 | 8.33 | 25.98 |
+| SALAMCRST | 13.4 | 1.2 | 9.84 | 2.58 |
+| WATACHEM | 210.0 | 18.2 | 9.49 | 215.16 |
+| MONNOAGML | 271.2 | 21.8 | 8.74 | 10.38 |
+| PHARMAID | 513.4 | 36.1 | 7.56 | 28.96 |
+| APEXSPINN | 466.7 | 32.8 | 7.56 | 124.85 |
 
 ## Top Losers
 | TRADING_CODE | LTP | CHANGE | PCT_CHANGE | VALUE_MN |
 |---|---|---|---|---|
-| SICL | 45.4 | -4.7 | -9.38 | 125.64 |
-| SIMTEX | 31.7 | -2.8 | -8.12 | 146.07 |
-| MATINSPINN | 188.7 | -12.4 | -6.17 | 17.53 |
-| FEKDIL | 19.5 | -1.2 | -5.8 | 73.83 |
-| SAIHAMTEX | 51.7 | -3.0 | -5.48 | 94.25 |
+| EIL | 35.7 | -3.3 | -8.46 | 134.94 |
+| 1STPRIMFMF | 27.7 | -2.4 | -7.97 | 52.93 |
+| PLFSL | 1.2 | -0.1 | -7.69 | 0.52 |
+| GLDNJMF | 12.1 | -1.0 | -7.63 | 26.84 |
+| ICBAMCL2ND | 11.4 | -0.9 | -7.32 | 21.42 |
 
 ## Turnover Leaders
 | TRADING_CODE | LTP | CHANGE | PCT_CHANGE | VALUE_MN |
 |---|---|---|---|---|
-| DOMINAGE | 92.9 | 5.1 | 5.81 | 446.39 |
-| BEXIMCO | 22.3 | -0.8 | -3.46 | 269.01 |
-| MALEKSPIN | 84.0 | 2.7 | 3.32 | 257.63 |
-| FEDERALINS | 31.7 | 2.8 | 9.69 | 242.22 |
-| ASIAINS | 62.2 | -2.6 | -4.01 | 208.5 |
+| DOMINAGE | 96.1 | 3.2 | 3.44 | 444.74 |
+| MALEKSPIN | 88.0 | 4.0 | 4.76 | 249.61 |
+| WATACHEM | 210.0 | 18.2 | 9.49 | 215.16 |
+| FINEFOODS | 513.3 | 1.4 | 0.27 | 200.02 |
+| ITC | 55.2 | -2.4 | -4.17 | 172.59 |
 
 _Data-driven summary, not investment advice._
 
 ---
-<sub>Generated 2026-12-23 22:16 +06 · model: claude-sonnet-5-5 · tool calls: 0 · source: DSE via dse_daily_trades.csv / dse_daily_news.csv</sub>
+<sub>Generated 2026-12-24 22:07 +06 · model: claude-sonnet-5-5 · tool calls: 0 · source: DSE via dse_daily_trades.csv / dse_daily_news.csv</sub>
