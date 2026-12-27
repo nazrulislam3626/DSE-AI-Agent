@@ -1,41 +1,41 @@
-# DSE Daily Market Brief - 2026-12-24
+# DSE Daily Market Brief - 2026-12-27
 
 > AI commentary unavailable (API error 400). Figures below are computed directly from the data.
 
 ## Market Breadth & Turnover
-- Total turnover: **BDT 7,800.60 mn**
-- Trades: 227,603 | Volume: 215,410,227
-- Advancers 105 / Decliners 224 / Unchanged 48
-- Top 10 names took 25.46% of turnover
+- Total turnover: **BDT 6,101.73 mn**
+- Trades: 181,954 | Volume: 160,463,197
+- Advancers 124 / Decliners 188 / Unchanged 68
+- Top 10 names took 31.18% of turnover
 
 ## Top Gainers
 | TRADING_CODE | LTP | CHANGE | PCT_CHANGE | VALUE_MN |
 |---|---|---|---|---|
-| SALAMCRST | 13.4 | 1.2 | 9.84 | 2.58 |
-| WATACHEM | 210.0 | 18.2 | 9.49 | 215.16 |
-| MONNOAGML | 271.2 | 21.8 | 8.74 | 10.38 |
-| PHARMAID | 513.4 | 36.1 | 7.56 | 28.96 |
-| APEXSPINN | 466.7 | 32.8 | 7.56 | 124.85 |
+| CENTRALINS | 68.3 | 6.2 | 9.98 | 282.29 |
+| PLFSL | 1.3 | 0.1 | 8.33 | 0.29 |
+| MIRACLEIND | 38.1 | 2.8 | 7.93 | 35.29 |
+| BNIPLC | 181.5 | 12.1 | 7.14 | 66.03 |
+| CONTININS | 44.3 | 2.7 | 6.49 | 134.47 |
 
 ## Top Losers
 | TRADING_CODE | LTP | CHANGE | PCT_CHANGE | VALUE_MN |
 |---|---|---|---|---|
-| EIL | 35.7 | -3.3 | -8.46 | 134.94 |
-| 1STPRIMFMF | 27.7 | -2.4 | -7.97 | 52.93 |
-| PLFSL | 1.2 | -0.1 | -7.69 | 0.52 |
-| GLDNJMF | 12.1 | -1.0 | -7.63 | 26.84 |
-| ICBAMCL2ND | 11.4 | -0.9 | -7.32 | 21.42 |
+| SAIHAMTEX | 48.7 | -3.5 | -6.71 | 133.75 |
+| PREMIERLEA | 1.5 | -0.1 | -6.25 | 0.03 |
+| TUNGHAI | 6.3 | -0.4 | -5.97 | 2.89 |
+| ORIONINFU | 208.8 | -11.9 | -5.39 | 56.49 |
+| ICBAMCL2ND | 10.8 | -0.6 | -5.26 | 21.09 |
 
 ## Turnover Leaders
 | TRADING_CODE | LTP | CHANGE | PCT_CHANGE | VALUE_MN |
 |---|---|---|---|---|
-| DOMINAGE | 96.1 | 3.2 | 3.44 | 444.74 |
-| MALEKSPIN | 88.0 | 4.0 | 4.76 | 249.61 |
-| WATACHEM | 210.0 | 18.2 | 9.49 | 215.16 |
-| FINEFOODS | 513.3 | 1.4 | 0.27 | 200.02 |
-| ITC | 55.2 | -2.4 | -4.17 | 172.59 |
+| DOMINAGE | 100.1 | 4.0 | 4.16 | 399.79 |
+| CENTRALINS | 68.3 | 6.2 | 9.98 | 282.29 |
+| ASIAINS | 64.8 | 3.7 | 6.06 | 223.01 |
+| MALEKSPIN | 87.3 | -0.7 | -0.8 | 178.85 |
+| GQBALLPEN | 877.2 | 4.5 | 0.52 | 163.42 |
 
 _Data-driven summary, not investment advice._
 
 ---
-<sub>Generated 2026-12-24 22:07 +06 · model: claude-sonnet-5-5 · tool calls: 0 · source: DSE via dse_daily_trades.csv / dse_daily_news.csv</sub>
+<sub>Generated 2026-12-27 21:50 +06 · model: claude-sonnet-5-5 · tool calls: 0 · source: DSE via dse_daily_trades.csv / dse_daily_news.csv</sub>
