@@ -21,7 +21,7 @@ concurrency:
 jobs:
   run-pipeline:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       TZ: Asia/Dhaka
     steps:
@@ -42,10 +42,15 @@ jobs:
       - name: Scrape DSE prices and news
         run: python scraper.py ${{ inputs.force && '--force' || '' }}
 
+      - name: Collect BSEC and DSE regulatory updates
+        continue-on-error: true
+        timeout-minutes: 15  # sec.gov.bd can be slow or unreachable; the brief must still run
+        run: python regulatory.py
+
       - name: Generate AI market brief
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.NAZRUL_DSE_GITHUB || secrets.DSE_NAZRUL || secrets.ANTHROPIC_API_KEY }}
-          ANTHROPIC_MODEL: ${{ vars.ANTHROPIC_MODEL }}
+          AI_PROVIDER: gemini
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python agent.py ${{ inputs.force && '--force' || '' }}
 
       - name: Commit and push updated data

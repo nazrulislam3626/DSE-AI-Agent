@@ -1,8 +1,8 @@
 # DSE AI Agent
 
-An AI agent that writes a daily market brief for the **Dhaka Stock Exchange (DSE)**. It collects the day's prices and corporate disclosures, computes market metrics in Python, then uses **Anthropic Claude** with tool calls to dig into the top movers before writing a Markdown report. A Streamlit dashboard shows the results, and GitHub Actions runs the pipeline every trading day.
+An AI agent that writes a daily market brief for the **Dhaka Stock Exchange (DSE)**. It collects the day's prices and corporate disclosures, computes market metrics in Python, then uses an AI model (**Google Gemini**, **Anthropic Claude** or a local **Ollama** model) to write a Markdown report on the top movers. A Streamlit dashboard shows the results, and GitHub Actions runs the pipeline every trading day.
 
-![Python](https://img.shields.io/badge/Python-3.11-blue) ![Claude](https://img.shields.io/badge/LLM-Claude%20Sonnet-orange) ![Streamlit](https://img.shields.io/badge/Dashboard-Streamlit-red) ![Daily run](https://github.com/nazrulislam3626/DSE-AI-Agent/actions/workflows/daily_dse_pipeline.yml/badge.svg)
+![Python](https://img.shields.io/badge/Python-3.11-blue) ![LLM](https://img.shields.io/badge/LLM-Gemini%20%7C%20Claude%20%7C%20Ollama-orange) ![Streamlit](https://img.shields.io/badge/Dashboard-Streamlit-red) ![Daily run](https://github.com/nazrulislam3626/DSE-AI-Agent/actions/workflows/daily_dse_pipeline.yml/badge.svg)
 
 ![Streamlit dashboard for 15 Dec 2026](docs/dashboard.png)
 
@@ -14,8 +14,9 @@ DSE publishes prices and hundreds of disclosures (dividends, AGM dates, regulato
 
 1. **Collect** (`scraper.py`). Pulls the full price snapshot and the news feed from DSE's public JSON endpoints, with HTML fallbacks. Data is cleaned, stamped with the Dhaka trading date, and appended atomically to CSV masters. Closed days and holidays are detected and skipped.
 2. **Compute** (`agent.py`). All numbers are computed in pandas first: breadth (advancers, decliners, unchanged), turnover, top gainers, losers and turnover leaders.
-3. **Investigate** (`agent.py`). Claude receives the pre-computed JSON and can call two tools: technicals (RSI-14 with Wilder smoothing, volume ratio) and company news lookup. The system prompt requires every figure in the brief to come from the JSON or a tool output, which keeps the model from inventing numbers.
-4. **Publish** (`dashboard.py`, GitHub Actions). The brief is saved as Markdown, committed back to the repo by the daily workflow, and shown in a Streamlit dashboard with price charts and news.
+3. **Regulatory updates** (`regulatory.py`). BSEC and DSE press releases, rules, orders, directives, draft rules, approvals, and the IPO, QIO and rights issue lists.
+4. **Investigate** (`agent.py`). Gemini or Claude receives the pre-computed JSON and can call two tools: technicals (RSI-14 with Wilder smoothing, volume ratio) and company news lookup. The system prompt requires every figure in the brief to come from the JSON or a tool output, which keeps the model from inventing numbers.
+5. **Publish** (`dashboard.py`, GitHub Actions). The brief is saved as Markdown, committed back to the repo by the daily workflow, and shown in a Streamlit dashboard with price charts and news.
 
 ## Results: one-day backtest
 
@@ -43,7 +44,12 @@ dse-ai-agent/
 ├── docs/dashboard.png                         # README screenshot
 ├── backtest/                                  # one-day backtest script, data and results
 ├── scraper.py
+├── market_data.py                             # index and turnover history
+├── regulatory.py                              # BSEC and DSE updates
 ├── agent.py
+├── free_models.py                             # Gemini and Ollama
+├── market_view.py                             # report and dashboard pages
+├── run_daily.py                               # daily run on a Windows PC
 ├── dashboard.py
 ├── requirements.txt
 └── .env.example
@@ -59,6 +65,8 @@ As of November 2026, `dsebd.org` redirects to the new site, `dse.com.bd`. The ol
 | News / disclosures | `https://www.dse.com.bd/api/live/news/browse?cursor=…` (JSON, paginated) | `https://www.dse.com.bd/news` (Next.js payload parsed with BeautifulSoup) |
 
 Both price sources were checked against each other on 26 Nov 2026. All 395 main-board securities matched exactly on LTP, HIGH, LOW, CLOSEP, YCP, CHANGE, TRADE, VALUE_MN and VOLUME.
+
+Regulatory updates come from `sec.gov.bd` (press releases, rules, draft rules, approvals, and offer lists) and `dse.com.bd` (press releases and regulation amendments). BSEC press releases are scanned in Bangla: on Windows, `regulatory.py` picks out names and terms written in English, and `data/regulatory_notes.csv` can hold an English summary for a document (columns `URL` and `NOTE`). BSEC does not publish IPO applications that are still under review.
 
 How the data is handled:
 
@@ -77,6 +85,17 @@ The spec asked for `claude-sonnet-4-20250514`. **Anthropic retired that model on
 **`temperature=0.2` is not sent.** Current models, and the API version the current `anthropic` SDK (2.x) uses, reject any `temperature`, `top_p` or `top_k` value with a 400 error. Accuracy comes from the system prompt instead: every figure must come from the pre-computed JSON or from tool outputs. You can also set `ANTHROPIC_EFFORT` (`low` … `max`) to trade depth against cost.
 
 The agent also enables Anthropic's server-side **refusal fallback** (`fallbacks="default"`). If a safety classifier ever declines a request, the API re-runs it on a fallback model instead of failing the daily run. Set `ANTHROPIC_FALLBACKS=off` to turn this off.
+
+## Free model options
+
+Claude is the default when `ANTHROPIC_API_KEY` is set. Without it, the agent can use a free model. `AI_PROVIDER` in `.env` picks one explicitly (`auto`, `anthropic`, `gemini` or `ollama`). The daily GitHub Actions run uses Gemini.
+
+| Option | What you need | Notes |
+|---|---|---|
+| Google Gemini free tier | A free key from <https://aistudio.google.com/apikey> as `GEMINI_API_KEY` | Uses `gemini-helium`, then `gemini-3.5-flash-lite` if the quota runs out. Google may use free-tier content to improve its products; the agent only sends public DSE data. |
+| Ollama | [Ollama](https://ollama.com/download) installed, `ollama pull qwen3:4b`, and `AI_PROVIDER=ollama` | Runs on your own computer with no key. Slow without a graphics card, and small models make more mistakes. |
+
+On a Windows PC with Smart App Control on, install with `requirements-windows.txt` instead of `requirements.txt`.
 
 ## 1. Local setup
 
@@ -111,8 +130,8 @@ Without an API key, the agent still writes a brief with the metrics only, and ex
 ## 2. GitHub Actions (automated daily run)
 
 1. Push this folder to a GitHub repository. The workflow must be at `.github/workflows/daily_dse_pipeline.yml` in the repository root.
-2. Add your API key: **Settings → Secrets and variables → Actions → New repository secret**, with name `NAZRUL_DSE_GITHUB` and your key as the value. The workflow reads `NAZRUL_DSE_GITHUB` first, then falls back to `DSE_NAZRUL` and `ANTHROPIC_API_KEY`.
-3. Optional: under the **Variables** tab, add `ANTHROPIC_MODEL` to override the model.
+2. Get a free Gemini key at <https://aistudio.google.com/apikey> and add it under **Settings → Secrets and variables → Actions → New repository secret**, with name `GEMINI_API_KEY` and your key as the value.
+3. To use Claude instead, change `AI_PROVIDER` to `anthropic` in the workflow and pass it an `ANTHROPIC_API_KEY` secret.
 4. Check **Settings → Actions → General → Workflow permissions**. If your organization restricts it, choose **Read and write permissions**. The workflow already declares `contents: write`.
 5. Test it: **Actions → Daily DSE AI Pipeline → Run workflow**. Tick **force** on a non-trading day.
 

@@ -195,6 +195,10 @@ def scrape_prices_json(session: requests.Session, force: bool) -> pd.DataFrame:
     trading_day = bool(sess.get("tradingDay", True))
     today = dhaka_today()
 
+    if force and sess.get("isOpen") and session_date != today:
+        # While trading, DSE already serves today's prices but still reports the previous session's date.
+        raise MarketClosedError(f"DSE is trading now; today's prices are not final and {session_date} is no longer served.")
+
     if not force:
         if not trading_day:
             raise MarketClosedError(f"DSE reports {today} is not a trading day (holiday/weekend).")
@@ -332,7 +336,9 @@ def _news_rows_to_df(rows: list[dict], source: str) -> pd.DataFrame:
 def scrape_news_api(session: requests.Session, news_date: str) -> pd.DataFrame:
     """Page through the disclosures feed (newest first) until we pass news_date."""
     collected: list[dict] = []
-    cursor: str | None = None
+    # Items come back with ids below the cursor. The plain first page can be an hours-old cached
+    # copy that misses the newest items, so start from an id far above any real one.
+    cursor: str | None = "999999999999"
     for _ in range(MAX_NEWS_PAGES):
         params = {"cursor": cursor} if cursor else None
         data = fetch(session, NEWS_API_URL, params=params).json()
@@ -509,10 +515,19 @@ def main(argv: list[str] | None = None) -> int:
     log.info("Saved %d price rows for %s -> %s", n_trades, trade_date, TRADES_CSV.name)
 
     news = scrape_news(session, trade_date)
+    if not news.empty and NEWS_CSV.exists() and NEWS_CSV.stat().st_size > 0:
+        # The feed sometimes returns fewer items than before, so never drop ones already stored.
+        # DSE also renumbers its items, so the same item is recognised by its content, not its id.
+        stored = pd.read_csv(NEWS_CSV, dtype=str, keep_default_na=False)
+        news = pd.concat([stored[stored["DATE"] == trade_date], news]).drop_duplicates(
+            ["TRADING_CODE", "TITLE", "NEWS"], keep="last")
     n_news = append_dedup_by_date(news, NEWS_CSV, NEWS_COLUMNS, ["DATE", "NEWS_ID"])
     if n_news == 0 and not NEWS_CSV.exists():
         pd.DataFrame(columns=NEWS_COLUMNS).to_csv(NEWS_CSV, index=False)
     log.info("Saved %d news rows for %s -> %s", n_news, trade_date, NEWS_CSV.name)
+
+    import market_data  # imported here because market_data uses this module's helpers
+    market_data.update_all(session, trade_date)
     return 0
 
 

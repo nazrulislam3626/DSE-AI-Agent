@@ -10,20 +10,23 @@ from __future__ import annotations
 from datetime import datetime, time as dtime
 from pathlib import Path
 
+import altair as alt
 import pandas as pd
 import pytz
 import streamlit as st
+
+import market_view
+import regulatory
 
 DHAKA_TZ = pytz.timezone("Asia/Dhaka")
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 TRADES_CSV = DATA_DIR / "dse_daily_trades.csv"
 NEWS_CSV = DATA_DIR / "dse_daily_news.csv"
-LATEST_BRIEF = DATA_DIR / "latest_brief.md"
 
 NUMERIC_COLS = ["LTP", "HIGH", "LOW", "CLOSEP", "YCP", "CHANGE", "PCT_CHANGE", "TRADE", "VALUE_MN", "VOLUME"]
 
-st.set_page_config(page_title="DSE AI Market Dashboard", page_icon="📈", layout="wide")
+st.set_page_config(page_title="DSE daily market", page_icon="📈", layout="wide")
 
 
 # --------------------------------------------------------------------------- #
@@ -51,13 +54,9 @@ def load_news(_mtime_key: float) -> pd.DataFrame:
     return pd.read_csv(NEWS_CSV, dtype=str, keep_default_na=False)
 
 
-def read_brief(date: str) -> tuple[str | None, str]:
-    archived = DATA_DIR / f"brief_{date}.md"
-    if archived.exists():
-        return archived.read_text(encoding="utf-8"), archived.name
-    if LATEST_BRIEF.exists():
-        return LATEST_BRIEF.read_text(encoding="utf-8"), LATEST_BRIEF.name
-    return None, ""
+def read_brief(date: str) -> str | None:
+    path = DATA_DIR / f"brief_{date}.md"
+    return path.read_text(encoding="utf-8") if path.exists() else None
 
 
 def market_status(latest_date: str) -> tuple[str, str]:
@@ -83,7 +82,7 @@ def market_status(latest_date: str) -> tuple[str, str]:
 trades = load_trades(_mtime(TRADES_CSV))
 news = load_news(_mtime(NEWS_CSV))
 
-st.title("📈 Dhaka Stock Exchange - AI Daily Market Dashboard")
+st.html(market_view.CSS)
 
 if trades.empty:
     st.warning("No trade data yet. Run `python scraper.py` (and then `python agent.py`) to populate `data/`.")
@@ -119,80 +118,22 @@ with st.sidebar:
 day = trades[trades["DATE"] == selected_str].copy()
 traded = day[day["TRADE"] > 0]
 
-# Previous session for KPI deltas
-prev_dates = [d for d in dates if d < selected_str]
-prev_day = trades[trades["DATE"] == prev_dates[0]] if prev_dates else pd.DataFrame()
+facts = market_view.build_facts(trades.drop(columns="DATE_DT"), news, selected_str)
 
-turnover = float(day["VALUE_MN"].sum())
-advancers = int((traded["CHANGE"] > 0).sum())
-decliners = int((traded["CHANGE"] < 0).sum())
-total_trades = int(day["TRADE"].sum())
-
-if not prev_day.empty:
-    p_traded = prev_day[prev_day["TRADE"] > 0]
-    d_turnover = f"{turnover - float(prev_day['VALUE_MN'].sum()):,.2f}"
-    d_adv = int(advancers - (p_traded["CHANGE"] > 0).sum())
-    d_dec = int(decliners - (p_traded["CHANGE"] < 0).sum())
-    d_trades = f"{total_trades - int(prev_day['TRADE'].sum()):,}"
-else:
-    d_turnover = d_adv = d_dec = d_trades = None
-
-k1, k2, k3, k4 = st.columns(4)
-k1.metric("Total Turnover (BDT Mn)", f"{turnover:,.2f}", d_turnover)
-k2.metric("Advancers", f"{advancers}", d_adv)
-k3.metric("Decliners", f"{decliners}", d_dec, delta_color="inverse")
-k4.metric("Total Trades", f"{total_trades:,}", d_trades)
-st.caption(f"Showing {selected_str} · {len(traded)} of {len(day)} securities traded · "
-           f"unchanged: {int((traded['CHANGE'] == 0).sum())}")
-
-tab1, tab2, tab3 = st.tabs([
-    "🧠 AI Daily Market Brief",
-    "🔍 Stock Drill-Down & Technicals",
-    "📰 Corporate News & Disclosures",
-])
+tab1, tab_sectors, tab2, tab3, tab_reg = st.tabs(
+    ["Daily commentary", "Sector flows", "Stock drill-down", "Company news", "Regulatory updates"])
 
 # --------------------------------------------------------------------------- #
-# Tab 1 - AI brief + turnover leaders + CSV download
+# Tab 1 - Daily commentary, and sector flows
 # --------------------------------------------------------------------------- #
 with tab1:
-    left, right = st.columns([3, 2], gap="large")
-    with left:
-        brief, brief_name = read_brief(selected_str)
-        if brief:
-            if brief_name == LATEST_BRIEF.name and selected_str != latest_date:
-                st.info(f"No archived brief for {selected_str}; showing the latest brief.")
-            st.markdown(brief)
-        else:
-            st.info("No AI brief yet. Run `python agent.py` to generate one.")
-    with right:
-        st.subheader("Top 10 Turnover Leaders")
-        top10 = (day.sort_values("VALUE_MN", ascending=False)
-                 .head(10)[["TRADING_CODE", "CLOSEP", "PCT_CHANGE", "VALUE_MN", "VOLUME", "TRADE"]]
-                 .reset_index(drop=True))
-        top10.index = top10.index + 1
-        st.dataframe(
-            top10,
-            width="stretch",
-            column_config={
-                "TRADING_CODE": "Code",
-                "CLOSEP": st.column_config.NumberColumn("Close", format="%.2f"),
-                "PCT_CHANGE": st.column_config.NumberColumn("% Chg", format="%.2f%%"),
-                "VALUE_MN": st.column_config.NumberColumn("Value (Mn)", format="%.2f"),
-                "VOLUME": st.column_config.NumberColumn("Volume", format="%d"),
-                "TRADE": st.column_config.NumberColumn("Trades", format="%d"),
-            },
-        )
-        if turnover:
-            share = float(top10["VALUE_MN"].sum()) / turnover * 100
-            st.caption(f"Top 10 names = {share:.1f}% of the day's turnover.")
-        export_cols = [c for c in day.columns if c != "DATE_DT"]
-        st.download_button(
-            "⬇️ Download Daily CSV",
-            data=day[export_cols].to_csv(index=False).encode("utf-8"),
-            file_name=f"dse_trades_{selected_str}.csv",
-            mime="text/csv",
-            width="stretch",
-        )
+    st.html(market_view.svg_to_images(market_view.commentary_html(facts, read_brief(selected_str))))
+    export_cols = [c for c in day.columns if c != "DATE_DT"]
+    st.download_button("Download the day's prices (CSV)", data=day[export_cols].to_csv(index=False).encode("utf-8"),
+                       file_name=f"dse_trades_{selected_str}.csv", mime="text/csv")
+
+with tab_sectors:
+    st.html(market_view.svg_to_images(market_view.sectors_html(facts)))
 
 # --------------------------------------------------------------------------- #
 # Tab 2 - Stock drill-down
@@ -218,11 +159,16 @@ with tab2:
         m4.metric("Volume", f"{int(last['VOLUME']):,}")
         m5.metric("Value (BDT Mn)", f"{last['VALUE_MN']:,.2f}")
 
-        chart_df = hist.set_index("DATE_DT")
-        st.subheader(f"{code} - Closing Price")
-        st.line_chart(chart_df[["CLOSEP"]].rename(columns={"CLOSEP": "Close"}), height=300)
-        st.subheader(f"{code} - Volume")
-        st.bar_chart(chart_df[["VOLUME"]].rename(columns={"VOLUME": "Volume"}), height=220)
+        x = alt.X("DATE_DT:T", title=None, axis=alt.Axis(format="%d %b", grid=False, labelOverlap=True))
+        tips = [alt.Tooltip("DATE_DT:T", title="Date", format="%d %b %Y"), alt.Tooltip("CLOSEP:Q", title="Close", format=",.2f"),
+                alt.Tooltip("PCT_CHANGE:Q", title="% change", format="+.2f"), alt.Tooltip("VOLUME:Q", title="Volume", format=",.0f")]
+        base = alt.Chart(hist).encode(x=x, tooltip=tips)
+        st.subheader(f"{code} closing price")
+        st.altair_chart(base.mark_line(color="#1746c8", strokeWidth=2, point=alt.OverlayMarkDef(size=45, color="#1746c8")).encode(
+            y=alt.Y("CLOSEP:Q", title=None, scale=alt.Scale(zero=False))).properties(height=300), width="stretch")
+        st.subheader(f"{code} volume")
+        st.altair_chart(base.mark_bar(color="#9db7ec", size=max(3, min(20, 600 // len(hist)))).encode(
+            y=alt.Y("VOLUME:Q", title=None, axis=alt.Axis(format="~s"))).properties(height=200), width="stretch")
 
         if len(hist) < 2:
             st.caption("Only one session stored so far - charts fill in as daily runs accumulate.")
@@ -276,5 +222,35 @@ with tab3:
             },
         )
 
-st.caption("Data: Dhaka Stock Exchange (dse.com.bd). AI commentary is generated by Claude from that data "
+# --------------------------------------------------------------------------- #
+# Regulatory updates
+# --------------------------------------------------------------------------- #
+with tab_reg:
+    reg_date = datetime.now(DHAKA_TZ).strftime("%Y-%m-%d") if selected_str == latest_date else selected_str
+    st.html(market_view.regulatory_html(reg_date))
+    updates, offers, _ = regulatory.load()
+    link = st.column_config.LinkColumn("Document", display_text="Open")
+    st.subheader("Search all updates")
+    r1, r2, r3 = st.columns([2, 1, 1])
+    reg_query = r1.text_input("Search title or summary", placeholder="e.g. margin, IPO, dividend")
+    kind_sel = r2.multiselect("Kind", sorted(updates["KIND"].unique()))
+    source_sel = r3.multiselect("Source", sorted(updates["SOURCE"].unique()))
+    found = updates[updates["DATE"] <= reg_date].assign(SUMMARY=updates["NOTE"].where(updates["NOTE"] != "", updates["DETAILS"]))
+    if kind_sel:
+        found = found[found["KIND"].isin(kind_sel)]
+    if source_sel:
+        found = found[found["SOURCE"].isin(source_sel)]
+    if reg_query:
+        found = found[(found["TITLE"] + " " + found["SUMMARY"]).str.contains(reg_query, case=False, regex=False)]
+    st.caption(f"{len(found):,} updates")
+    st.dataframe(found[["DATE", "SOURCE", "KIND", "TITLE", "SUMMARY", "URL"]], width="stretch", hide_index=True, column_config={
+        "DATE": "Date", "SOURCE": "Source", "KIND": "Kind", "TITLE": st.column_config.TextColumn("Title", width="large"),
+        "SUMMARY": st.column_config.TextColumn("Summary", width="large"), "URL": link})
+    st.subheader("All IPOs, QIOs, repeat offers and rights issues")
+    st.dataframe(offers[offers["DATE"] <= reg_date].assign(AMOUNT_CRORE=pd.to_numeric(offers["AMOUNT_CRORE"], errors="coerce")),
+                 width="stretch", hide_index=True, column_config={
+        "DATE": "Consent", "TYPE": "Type", "COMPANY": "Company", "OPEN": "Opens", "CLOSE": "Closes",
+        "AMOUNT_CRORE": st.column_config.NumberColumn("Tk crore", format="%.2f"), "URL": link})
+
+st.caption("Data: Dhaka Stock Exchange (dse.com.bd) and BSEC (sec.gov.bd). AI commentary is generated by an AI model from that data "
            "and is not investment advice.")

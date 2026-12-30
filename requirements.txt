@@ -5,3 +5,4 @@ anthropic==2.14.0
 streamlit==1.67.0
 python-dotenv==1.2.4
 pytz==2026.6
+pypdf==7.4.2
