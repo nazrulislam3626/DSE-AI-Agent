@@ -100,6 +100,9 @@ def build_facts(trades: pd.DataFrame, news: pd.DataFrame, date: str) -> dict[str
     f["unch"] = int(_num(row, "UNCHANGED") if _num(row, "UNCHANGED") is not None else (traded["CHANGE"] == 0).sum())
     f["trades"] = int(_num(row, "TRADES") or day["TRADE"].sum())
     f["next_session"] = row.get("NEXT_SESSION") or None
+    for key, col in (("dses", "DSES"), ("ds30", "DS30"), ("mcap", "MCAP_MN"), ("trades", "TRADES")):
+        f.setdefault(key, _num(row, col))
+        f[f"{key}_pct"] = _pct(_num(row, col), _num(prev, col))
 
     # Index
     series = {d: float(v) for d, v in zip(index.get("DATE", []), index.get("DSEX", [])) if pd.notna(v)}
