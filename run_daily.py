@@ -1,7 +1,7 @@
 """
 run_daily.py - Runs the whole daily process on this computer.
 
-    python run_daily.py              # prices and news, regulatory updates, then AI report
+    python run_daily.py              # prices and news, regulatory updates, AI report, infographic
     python run_daily.py --dashboard  # keep the dashboard running
 
 Windows Task Scheduler runs both (tasks "DSE Daily Report" and "DSE Dashboard").
@@ -72,6 +72,8 @@ def daily() -> int:
         if code == 0:
             ensure_ollama(log)
             code = run(log, "agent.py")
+            # Also when the AI failed: the brief then holds the figures, and so does the infographic.
+            code = run(log, "infographic.py") or code
         log.write(f"Finished with code {code}\n")
         return code
 

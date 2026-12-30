@@ -40,6 +40,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Scrape DSE prices and news
+        id: scrape
         run: python scraper.py ${{ inputs.force && '--force' || '' }}
 
       - name: Collect BSEC and DSE regulatory updates
@@ -70,3 +71,21 @@ jobs:
           done
           echo "Push failed after 3 attempts" >&2
           exit 1
+
+      # The files are kept with the run (Actions > this run > Artifacts), not committed.
+      # They are also made when the AI step failed, from the figures alone.
+      - name: Create the infographic (PDF, Word, PNG)
+        if: ${{ !cancelled() && steps.scrape.outcome == 'success' }}
+        run: |
+          sudo apt-get update -qq || true
+          sudo apt-get install -y -qq fonts-noto-core || echo "::warning::Bangla font not installed; Bangla titles may show as boxes."
+          python infographic.py
+
+      - name: Upload the infographic
+        if: ${{ !cancelled() && steps.scrape.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: dse-infographic
+          path: dashboard_output/dse_infographic_*
+          if-no-files-found: warn
+          retention-days: 90

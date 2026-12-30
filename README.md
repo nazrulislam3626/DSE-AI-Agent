@@ -17,6 +17,7 @@ DSE publishes prices and hundreds of disclosures (dividends, AGM dates, regulato
 3. **Regulatory updates** (`regulatory.py`). BSEC and DSE press releases, rules, orders, directives, draft rules, approvals, and the IPO, QIO and rights issue lists.
 4. **Investigate** (`agent.py`). Gemini or Claude receives the pre-computed JSON and can call two tools: technicals (RSI-14 with Wilder smoothing, volume ratio) and company news lookup. The system prompt requires every figure in the brief to come from the JSON or a tool output, which keeps the model from inventing numbers.
 5. **Publish** (`dashboard.py`, GitHub Actions). The brief is saved as Markdown, committed back to the repo by the daily workflow, and shown in a Streamlit dashboard with price charts and news.
+6. **Infographic** (`infographic.py`). A two-page A4 summary of the same data, made every day as PDF, Word and PNG.
 
 ## Results: one-day backtest
 
@@ -49,9 +50,11 @@ dse-ai-agent/
 ├── agent.py
 ├── free_models.py                             # Gemini and Ollama
 ├── market_view.py                             # report and dashboard pages
+├── infographic.py                             # daily infographic: PDF, Word, PNG
 ├── run_daily.py                               # daily run on a Windows PC
 ├── dashboard.py
 ├── requirements.txt
+├── packages.txt                               # system packages for Streamlit Cloud
 └── .env.example
 ```
 
@@ -120,6 +123,21 @@ streamlit run dashboard.py           # http://localhost:8501
 - `--force` regenerates a brief that already exists.
 
 Without an API key, the agent still writes a brief with the metrics only, and exits with code 1.
+
+### Infographic
+
+```bash
+python infographic.py                                          # latest session, all three formats
+python infographic.py --date 2026-12-29 --formats pdf png
+```
+
+It covers the index, turnover, breadth, movers, sectors, company news, BSEC and DSE updates, and what to watch. There are three ways to get it:
+
+- **Dashboard:** the **Infographic** tab shows it for the selected date, with a download button for each format.
+- **Windows PC:** `run_daily.py` saves the files in `dashboard_output/` after each daily run.
+- **GitHub Actions:** open a run and download `dse-infographic` under **Artifacts** (kept for 90 days). You need to be signed in to GitHub.
+
+The files are not committed to git. No AI key or paid service is needed. The pages are drawn by a browser already on the computer (Edge on Windows, Chrome or Chromium elsewhere); set `BROWSER_PATH` if it is not found. The Word file has editable text and tables, with the charts as pictures. After updating an existing installation, run the `pip install -r …` command again, because Word export needs `python-docx`.
 
 ### Indicators
 
