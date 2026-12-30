@@ -32,14 +32,15 @@ st.set_page_config(page_title="DSE daily market", page_icon="📈", layout="wide
 
 
 # --------------------------------------------------------------------------- #
-# Data access (cached, invalidated when the CSV changes on disk)
+# Data access (cached, invalidated when the CSV changes on disk). The mtime_key
+# argument must not start with an underscore: Streamlit leaves those out of the cache key.
 # --------------------------------------------------------------------------- #
 def _mtime(path: Path) -> float:
     return path.stat().st_mtime if path.exists() else 0.0
 
 
 @st.cache_data(show_spinner=False)
-def load_trades(_mtime_key: float) -> pd.DataFrame:
+def load_trades(mtime_key: float) -> pd.DataFrame:
     if not TRADES_CSV.exists() or TRADES_CSV.stat().st_size == 0:
         return pd.DataFrame()
     df = pd.read_csv(TRADES_CSV, dtype={"DATE": str, "TRADING_CODE": str}, keep_default_na=False)
@@ -50,7 +51,7 @@ def load_trades(_mtime_key: float) -> pd.DataFrame:
 
 
 @st.cache_data(show_spinner=False)
-def load_news(_mtime_key: float) -> pd.DataFrame:
+def load_news(mtime_key: float) -> pd.DataFrame:
     if not NEWS_CSV.exists() or NEWS_CSV.stat().st_size == 0:
         return pd.DataFrame(columns=["DATE", "TRADING_CODE", "COMPANY_NAME", "NEWS_TYPE", "TIME", "TITLE", "NEWS"])
     return pd.read_csv(NEWS_CSV, dtype=str, keep_default_na=False)
