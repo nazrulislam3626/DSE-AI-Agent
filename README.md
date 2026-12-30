@@ -17,7 +17,7 @@ DSE publishes prices and hundreds of disclosures (dividends, AGM dates, regulato
 3. **Regulatory updates** (`regulatory.py`). BSEC and DSE press releases, rules, orders, directives, draft rules, approvals, and the IPO, QIO and rights issue lists.
 4. **Investigate** (`agent.py`). Gemini or Claude receives the pre-computed JSON and can call two tools: technicals (RSI-14 with Wilder smoothing, volume ratio) and company news lookup. The system prompt requires every figure in the brief to come from the JSON or a tool output, which keeps the model from inventing numbers.
 5. **Publish** (`dashboard.py`, GitHub Actions). The brief is saved as Markdown, committed back to the repo by the daily workflow, and shown in a Streamlit dashboard with price charts and news.
-6. **Infographic** (`infographic.py`). A two-page A4 summary of the same data, made every day as PDF, Word and PNG.
+6. **Infographic** (`infographic.py`). An A4 summary of the same data, as one page or two, made every day as PDF, Word and PNG.
 
 ## Results: one-day backtest
 
@@ -127,13 +127,18 @@ Without an API key, the agent still writes a brief with the metrics only, and ex
 ### Infographic
 
 ```bash
-python infographic.py                                          # latest session, all three formats
-python infographic.py --date 2026-12-29 --formats pdf png
+python infographic.py                                          # latest session, both versions, all three formats
+python infographic.py --date 2026-12-29 --pages 1 --formats pdf png
 ```
 
-It covers the index, turnover, breadth, movers, sectors, company news, BSEC and DSE updates, and what to watch. There are three ways to get it:
+It covers the index, turnover, breadth, movers, sectors, company news, BSEC and DSE updates, and what to watch. There are two versions:
 
-- **Dashboard:** the **Infographic** tab shows it for the selected date, with a download button for each format.
+- **1 page:** a KPI strip (DSEX, DSES, DS30, turnover, market cap, trades), two charts, the top fives, and the three main news items, updates and watch points. Files end in `_1page`.
+- **2 pages:** the full report, with six news items and six regulatory updates.
+
+There are three ways to get it:
+
+- **Dashboard:** the **Infographic** tab shows it for the selected date. Choose 1 page or 2 pages in the **Version** list; the download buttons follow that choice.
 - **Windows PC:** `run_daily.py` saves the files in `dashboard_output/` after each daily run.
 - **GitHub Actions:** open a run and download `dse-infographic` under **Artifacts** (kept for 90 days). You need to be signed in to GitHub.
 
