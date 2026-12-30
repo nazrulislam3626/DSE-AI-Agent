@@ -24,4 +24,4 @@ Textiles made up 25% of main-board trade. Turnover in textiles rose 14%. Turnove
 **Bottom line:** A mixed session, with turnover up 8% to Tk 1,171 crore.
 
 ---
-<sub>Generated 2026-12-30 18:42 +06 · model: none · tool calls: 0 · source: DSE via dse_daily_trades.csv / dse_daily_news.csv</sub>
+<sub>Generated 2026-12-30 22:48 +06 · model: none · tool calls: 0 · source: DSE via dse_daily_trades.csv / dse_daily_news.csv</sub>
