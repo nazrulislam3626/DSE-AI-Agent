@@ -35,3 +35,7 @@ data/*.tmp
 !data/.gitkeep
 !data/*.csv
 !data/*.md
+
+# Local run logs and generated pages
+logs/
+dashboard_output/
