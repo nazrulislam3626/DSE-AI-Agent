@@ -1,0 +1,62 @@
+{
+ "BSEC press releases": {
+  "ok": true,
+  "last_read": "2026-12-30 18:42",
+  "rows": 860,
+  "error": ""
+ },
+ "BSEC rules, orders and directives": {
+  "ok": true,
+  "last_read": "2026-12-30 18:42",
+  "rows": 578,
+  "error": ""
+ },
+ "BSEC draft rules": {
+  "ok": true,
+  "last_read": "2026-12-30 18:42",
+  "rows": 85,
+  "error": ""
+ },
+ "BSEC approvals": {
+  "ok": true,
+  "last_read": "2026-12-30 18:42",
+  "rows": 3,
+  "error": ""
+ },
+ "DSE press releases": {
+  "ok": true,
+  "last_read": "2026-12-30 18:42",
+  "rows": 412,
+  "error": ""
+ },
+ "DSE regulation amendments": {
+  "ok": true,
+  "last_read": "2026-12-30 18:42",
+  "rows": 2,
+  "error": ""
+ },
+ "BSEC IPO, fixed price list": {
+  "ok": true,
+  "last_read": "2026-12-30 18:42",
+  "rows": 136,
+  "error": ""
+ },
+ "BSEC IPO, book building list": {
+  "ok": true,
+  "last_read": "2026-12-30 18:42",
+  "rows": 17,
+  "error": ""
+ },
+ "BSEC Repeat public offer list": {
+  "ok": true,
+  "last_read": "2026-12-30 18:42",
+  "rows": 2,
+  "error": ""
+ },
+ "BSEC Rights issue list": {
+  "ok": true,
+  "last_read": "2026-12-30 18:42",
+  "rows": 42,
+  "error": ""
+ }
+}
