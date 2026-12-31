@@ -30,6 +30,7 @@ import fundamental_analyzer
 import stock_scoring_engine
 import backtesting_engine
 import prediction_engine
+import share_infographic
 import investment_dashboard
 
 DHAKA_TZ = pytz.timezone("Asia/Dhaka")
@@ -53,7 +54,7 @@ def reload_modules(versions: tuple[int, ...]) -> None:
 
 
 MODULES = (scraper, regulatory, market_view, infographic, investment_rules, market_features, disclosure_analyzer, company_data, fundamental_analyzer,
-           stock_scoring_engine, backtesting_engine, prediction_engine, investment_dashboard)
+           stock_scoring_engine, backtesting_engine, prediction_engine, share_infographic, investment_dashboard)
 reload_modules(tuple(Path(module.__file__).stat().st_mtime_ns for module in MODULES))
 
 

@@ -60,6 +60,8 @@ A penalty for volatility, governance and thin trading gives the **risk-adjusted 
 | AVOID | Too weak, not eligible, or an unexplained price run. No new money |
 | EXIT | A stop was hit, or a severe event such as a going-concern warning or a closed factory |
 
+**Share infographics.** Each Top 10 share gets one A4 page with its score, price chart, company figures, owners, risk plan and what is still missing for a BUY. **Top 10 opportunities** in the dashboard has a preview and downloads as PDF or PNG, for one share or all ten. **Company deep-dive** does the same for any share. The daily run saves all ten in `dashboard_output/`. They name shares, so they are made only where signals are on.
+
 **Company figures.** DSE's daily feed has no EPS, NAV or shareholding, and its site does not permit automated access. The Chittagong Stock Exchange (CSE) publishes these figures for about nine in ten DSE shares, so `company_data.py` reads them there:
 
 ```bash
@@ -91,7 +93,8 @@ Each row needs `SOURCE_URL`, the link to the document. Rows without it are not t
 python stock_scoring_engine.py    # ranking; adds the day to data/recommendations.csv, never rewrites it
 python backtesting_engine.py      # past rankings against DSEX, after 0.5% cost a side (an assumption)
 python prediction_engine.py       # trains and checks the models
-python investment_dashboard.py    # PDF, Excel and CSV in dashboard_output/
+python investment_dashboard.py    # PDF, Excel and CSV in dashboard_output/, and the share infographics
+python share_infographic.py --code SIMTEX   # one share, as PDF and PNG
 python -m pytest tests            # pip install pytest first
 ```
 
@@ -131,6 +134,7 @@ dse-ai-agent/
 ├── stock_scoring_engine.py                    # scores, signals, Top 10, history
 ├── backtesting_engine.py                      # test on past sessions
 ├── prediction_engine.py                       # forecast models and their checks
+├── share_infographic.py                       # one page for each Top 10 share: PDF, PNG
 ├── investment_dashboard.py                    # dashboard pages and PDF, Excel, CSV reports
 ├── tests/                                     # python -m pytest tests
 ├── run_daily.py                               # daily run on a Windows PC

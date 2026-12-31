@@ -462,11 +462,11 @@ def _browse(page: str, name: str, *flags: str) -> bytes:
         raise RuntimeError(f"The browser wrote no file (code {done.returncode}): {done.stderr.decode(errors='replace')[-300:]}")
 
 
-def _picture(body: str, height: int, scale: int = 2):
+def _picture(body: str, height: int, scale: int = 2, make=document):
     from PIL import Image
 
     # Part of the window is lost to the browser's own bars, so ask for more and cut it off.
-    data = _browse(document(body), "page.png", f"--window-size={PAGE_W},{height + 200}", f"--force-device-scale-factor={scale}")
+    data = _browse(make(body), "page.png", f"--window-size={PAGE_W},{height + 200}", f"--force-device-scale-factor={scale}")
     return Image.open(io.BytesIO(data)).convert("RGB").crop((0, 0, PAGE_W * scale, height * scale))
 
 
