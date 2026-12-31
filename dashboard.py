@@ -22,6 +22,14 @@ import scraper
 import regulatory
 import market_view
 import infographic
+import investment_rules
+import market_features
+import disclosure_analyzer
+import fundamental_analyzer
+import stock_scoring_engine
+import backtesting_engine
+import prediction_engine
+import investment_dashboard
 
 DHAKA_TZ = pytz.timezone("Asia/Dhaka")
 BASE_DIR = Path(__file__).resolve().parent
@@ -43,7 +51,8 @@ def reload_modules(versions: tuple[int, ...]) -> None:
         importlib.reload(module)
 
 
-MODULES = (scraper, regulatory, market_view, infographic)
+MODULES = (scraper, regulatory, market_view, infographic, investment_rules, market_features, disclosure_analyzer, fundamental_analyzer,
+           stock_scoring_engine, backtesting_engine, prediction_engine, investment_dashboard)
 reload_modules(tuple(Path(module.__file__).stat().st_mtime_ns for module in MODULES))
 
 
@@ -71,6 +80,23 @@ def load_news(mtime_key: float) -> pd.DataFrame:
     if not NEWS_CSV.exists() or NEWS_CSV.stat().st_size == 0:
         return pd.DataFrame(columns=["DATE", "TRADING_CODE", "COMPANY_NAME", "NEWS_TYPE", "TIME", "TITLE", "NEWS"])
     return pd.read_csv(NEWS_CSV, dtype=str, keep_default_na=False)
+
+
+ENGINE_FILES = ("dse_daily_trades.csv", "dse_daily_news.csv", "dse_market_daily.csv", "dse_index_history.csv", "regulatory_updates.csv",
+                "fundamentals.csv", "recommendations.csv", "dse_trades_history.csv", "dse_news_history.csv")
+
+
+@st.cache_resource(show_spinner="Analysing all shares…", max_entries=2)
+def load_engine(mtimes: tuple[float, ...]) -> stock_scoring_engine.Engine:
+    return stock_scoring_engine.Engine(load_trades(mtimes[0]).drop(columns="DATE_DT"), load_news(mtimes[1]))
+
+
+@st.cache_resource(show_spinner="Ranking shares…", max_entries=6)
+def load_ranking(mtimes: tuple[float, ...], date: str) -> dict:
+    engine = load_engine(mtimes)
+    result = engine.rank(date)
+    investment_dashboard.names(result, engine.news)
+    return result
 
 
 def read_brief(date: str) -> str | None:
@@ -110,7 +136,10 @@ if trades.empty:
 dates = sorted(trades["DATE"].dropna().unique(), reverse=True)
 latest_date = dates[0]
 
+PAGES = ["Market overview", "Top 10 opportunities", "Company deep-dive", "Disclosures and regulation", "Predictive analytics", "Investment report"]
 with st.sidebar:
+    page = st.radio("Page", PAGES)
+    st.divider()
     st.header("Controls")
     date_options = [datetime.strptime(d, "%Y-%m-%d").date() for d in dates]
     selected = st.date_input(
@@ -139,25 +168,56 @@ traded = day[day["TRADE"] > 0]
 
 facts = market_view.build_facts(trades.drop(columns="DATE_DT"), news, selected_str)
 
-tab1, tab_sectors, tab2, tab3, tab_reg, tab_info = st.tabs(
-    ["Daily commentary", "Sector flows", "Stock drill-down", "Company news", "Regulatory updates", "Infographic"])
+mtimes = tuple(_mtime(DATA_DIR / name) for name in ENGINE_FILES)
+signals_on = investment_rules.signals_enabled()
 
 # --------------------------------------------------------------------------- #
-# Tab 1 - Daily commentary, and sector flows
+# Market overview
 # --------------------------------------------------------------------------- #
-with tab1:
-    st.html(market_view.svg_to_images(market_view.commentary_html(facts, read_brief(selected_str))))
-    export_cols = [c for c in day.columns if c != "DATE_DT"]
-    st.download_button("Download the day's prices (CSV)", data=day[export_cols].to_csv(index=False).encode("utf-8"),
-                       file_name=f"dse_trades_{selected_str}.csv", mime="text/csv")
+if page == "Market overview":
+    regime = market_features.market_regime(load_engine(mtimes).index, selected_str)
+    st.caption(f"Market trend: **{regime['name']}**. {regime['why']}."
+               + (f" DSEX volatility is {regime['volatility']:.1f}% a year." if regime.get("volatility") else ""))
+    tab1, tab_sectors, tab_info = st.tabs(["Daily commentary", "Sector flows", "Infographic"])
+    with tab1:
+        st.html(market_view.svg_to_images(market_view.commentary_html(facts, read_brief(selected_str))))
+        export_cols = [c for c in day.columns if c != "DATE_DT"]
+        st.download_button("Download the day's prices (CSV)", data=day[export_cols].to_csv(index=False).encode("utf-8"),
+                           file_name=f"dse_trades_{selected_str}.csv", mime="text/csv")
 
-with tab_sectors:
-    st.html(market_view.svg_to_images(market_view.sectors_html(facts)))
+    with tab_sectors:
+        st.html(market_view.svg_to_images(market_view.sectors_html(facts)))
+
+    with tab_info:
+        report = infographic.build(trades.drop(columns="DATE_DT"), news, selected_str, read_brief(selected_str))
+        pages = st.selectbox("Version", list(infographic.PAGES), format_func=infographic.PAGES.get,
+                             help="Applies to the preview and to the PDF, Word and PNG downloads.")
+        if infographic.find_browser() is None:
+            st.warning("Downloads need Microsoft Edge, Google Chrome or Chromium on the computer that runs this dashboard.")
+        else:
+            for column, (kind, label) in zip(st.columns(3), (("pdf", "PDF"), ("docx", "Word"), ("png", "PNG image"))):
+                missing = kind == "docx" and importlib.util.find_spec("docx") is None
+                # The file is made when the button is clicked, which takes a few seconds.
+                column.download_button(f"Download {label}", data=lambda k=kind, n=pages: infographic.MAKERS[k](report, n),
+                                       file_name=infographic.file_name(selected_str, kind, pages), mime=infographic.FORMATS[kind],
+                                       on_click="ignore", width="stretch", disabled=missing,
+                                       help="Install python-docx to use this." if missing else None)
+        st.html(infographic.CSS + market_view.svg_to_images(infographic.report_html(report, pages)))
 
 # --------------------------------------------------------------------------- #
-# Tab 2 - Stock drill-down
+# Top 10 opportunities
 # --------------------------------------------------------------------------- #
-with tab2:
+if page == "Top 10 opportunities":
+    if signals_on:
+        investment_dashboard.page_top(st, load_ranking(mtimes, selected_str), prediction_engine.load_validation() if selected_str == latest_date else {},
+                                      load_engine(mtimes).panel)
+    else:
+        st.info(investment_dashboard.OFF_TEXT)
+
+# --------------------------------------------------------------------------- #
+# Company deep-dive
+# --------------------------------------------------------------------------- #
+if page == "Company deep-dive":
     codes = sorted(day["TRADING_CODE"].unique())
     default_code = (day.sort_values("VALUE_MN", ascending=False)["TRADING_CODE"].iloc[0]
                     if not day.empty else codes[0])
@@ -171,7 +231,7 @@ with tab2:
         st.info("No history for this ticker.")
     else:
         last = hist.iloc[-1]
-        m1, m2, m3, m4, m5 = st.columns(5)
+        m1, m2, m3, m4, m5 = st.columns([1, 1, 1.6, 1.2, 1])
         m1.metric("Close", f"{last['CLOSEP']:,.2f}", f"{last['PCT_CHANGE']:.2f}%")
         m2.metric("LTP", f"{last['LTP']:,.2f}")
         m3.metric("Day Range", f"{last['LOW']:,.2f} - {last['HIGH']:,.2f}")
@@ -182,9 +242,7 @@ with tab2:
         tips = [alt.Tooltip("DATE_DT:T", title="Date", format="%d %b %Y"), alt.Tooltip("CLOSEP:Q", title="Close", format=",.2f"),
                 alt.Tooltip("PCT_CHANGE:Q", title="% change", format="+.2f"), alt.Tooltip("VOLUME:Q", title="Volume", format=",.0f")]
         base = alt.Chart(hist).encode(x=x, tooltip=tips)
-        st.subheader(f"{code} closing price")
-        st.altair_chart(base.mark_line(color="#1746c8", strokeWidth=2, point=alt.OverlayMarkDef(size=45, color="#1746c8")).encode(
-            y=alt.Y("CLOSEP:Q", title=None, scale=alt.Scale(zero=False))).properties(height=300), width="stretch")
+        investment_dashboard.technical_charts(st, load_engine(mtimes).panel, code, selected_str, lookback)
         st.subheader(f"{code} volume")
         st.altair_chart(base.mark_bar(color="#9db7ec", size=max(3, min(20, 600 // len(hist)))).encode(
             y=alt.Y("VOLUME:Q", title=None, axis=alt.Axis(format="~s"))).properties(height=200), width="stretch")
@@ -196,99 +254,102 @@ with tab2:
         cols = ["DATE", "LTP", "HIGH", "LOW", "CLOSEP", "YCP", "CHANGE", "PCT_CHANGE", "TRADE", "VALUE_MN", "VOLUME"]
         st.dataframe(hist.sort_values("DATE", ascending=False)[cols].head(20),
                      width="stretch", hide_index=True)
+    investment_dashboard.page_deep(st, load_ranking(mtimes, selected_str), prediction_engine.load_validation() if selected_str == latest_date else {},
+                                   load_engine(mtimes).panel, code)
 
 # --------------------------------------------------------------------------- #
-# Tab 3 - News & disclosures
+# Disclosures and regulation
 # --------------------------------------------------------------------------- #
-with tab3:
-    day_news = news[news["DATE"] == selected_str].copy() if not news.empty else news
-    if day_news.empty:
-        st.info(f"No disclosures stored for {selected_str}.")
+if page == "Disclosures and regulation":
+    tab_alerts, tab3, tab_reg = st.tabs(["Alerts and impact", "Company news", "Regulatory updates"])
+    with tab_alerts:
+        investment_dashboard.page_monitor(st, load_engine(mtimes), selected_str)
+    with tab3:
+        day_news = news[news["DATE"] == selected_str].copy() if not news.empty else news
+        if day_news.empty:
+            st.info(f"No disclosures stored for {selected_str}.")
+        else:
+            f1, f2, f3 = st.columns([2, 1, 1])
+            query = f1.text_input("Search title, text or company", placeholder="e.g. dividend, EPS, board meeting")
+            types = sorted(t for t in day_news["NEWS_TYPE"].unique() if t)
+            type_sel = f2.multiselect("Type", types, default=types)
+            code_opts = sorted(c for c in day_news["TRADING_CODE"].unique() if c)
+            code_sel = f3.multiselect("Trading code", code_opts)
+
+            filtered = day_news
+            if type_sel:
+                filtered = filtered[filtered["NEWS_TYPE"].isin(type_sel)]
+            if code_sel:
+                filtered = filtered[filtered["TRADING_CODE"].isin(code_sel)]
+            if query:
+                q = query.lower()
+                mask = (filtered["TITLE"].str.lower().str.contains(q, regex=False)
+                        | filtered["NEWS"].str.lower().str.contains(q, regex=False)
+                        | filtered["COMPANY_NAME"].str.lower().str.contains(q, regex=False)
+                        | filtered["TRADING_CODE"].str.lower().str.contains(q, regex=False))
+                filtered = filtered[mask]
+
+            st.caption(f"{len(filtered)} of {len(day_news)} disclosures")
+            st.dataframe(
+                filtered.sort_values("TIME", ascending=False)[
+                    ["TIME", "TRADING_CODE", "COMPANY_NAME", "NEWS_TYPE", "TITLE", "NEWS"]],
+                width="stretch",
+                hide_index=True,
+                column_config={
+                    "TIME": "Time",
+                    "TRADING_CODE": "Code",
+                    "COMPANY_NAME": "Company",
+                    "NEWS_TYPE": "Type",
+                    "TITLE": st.column_config.TextColumn("Title", width="medium"),
+                    "NEWS": st.column_config.TextColumn("Details", width="large"),
+                },
+            )
+
+    with tab_reg:
+        reg_date = datetime.now(DHAKA_TZ).strftime("%Y-%m-%d") if selected_str == latest_date else selected_str
+        st.html(market_view.regulatory_html(reg_date))
+        updates, offers, _ = regulatory.load()
+        link = st.column_config.LinkColumn("Document", display_text="Open")
+        st.subheader("Search all updates")
+        r1, r2, r3 = st.columns([2, 1, 1])
+        reg_query = r1.text_input("Search title or summary", placeholder="e.g. margin, IPO, dividend")
+        kind_sel = r2.multiselect("Kind", sorted(updates["KIND"].unique()))
+        source_sel = r3.multiselect("Source", sorted(updates["SOURCE"].unique()))
+        found = updates[updates["DATE"] <= reg_date].assign(SUMMARY=updates["NOTE"].where(updates["NOTE"] != "", updates["DETAILS"]))
+        if kind_sel:
+            found = found[found["KIND"].isin(kind_sel)]
+        if source_sel:
+            found = found[found["SOURCE"].isin(source_sel)]
+        if reg_query:
+            found = found[(found["TITLE"] + " " + found["SUMMARY"]).str.contains(reg_query, case=False, regex=False)]
+        st.caption(f"{len(found):,} updates")
+        st.dataframe(found[["DATE", "SOURCE", "KIND", "TITLE", "SUMMARY", "URL"]], width="stretch", hide_index=True, column_config={
+            "DATE": "Date", "SOURCE": "Source", "KIND": "Kind", "TITLE": st.column_config.TextColumn("Title", width="large"),
+            "SUMMARY": st.column_config.TextColumn("Summary", width="large"), "URL": link})
+        st.subheader("All IPOs, QIOs, repeat offers and rights issues")
+        st.dataframe(offers[offers["DATE"] <= reg_date].assign(AMOUNT_CRORE=pd.to_numeric(offers["AMOUNT_CRORE"], errors="coerce")),
+                     width="stretch", hide_index=True, column_config={
+            "DATE": "Consent", "TYPE": "Type", "COMPANY": "Company", "OPEN": "Opens", "CLOSE": "Closes",
+            "AMOUNT_CRORE": st.column_config.NumberColumn("Tk crore", format="%.2f"), "URL": link})
+
+# --------------------------------------------------------------------------- #
+# Predictive analytics
+# --------------------------------------------------------------------------- #
+if page == "Predictive analytics":
+    if signals_on:
+        investment_dashboard.page_predictive(st, prediction_engine.load_validation(), investment_dashboard.load_backtest())
     else:
-        f1, f2, f3 = st.columns([2, 1, 1])
-        query = f1.text_input("Search title, text or company", placeholder="e.g. dividend, EPS, board meeting")
-        types = sorted(t for t in day_news["NEWS_TYPE"].unique() if t)
-        type_sel = f2.multiselect("Type", types, default=types)
-        code_opts = sorted(c for c in day_news["TRADING_CODE"].unique() if c)
-        code_sel = f3.multiselect("Trading code", code_opts)
-
-        filtered = day_news
-        if type_sel:
-            filtered = filtered[filtered["NEWS_TYPE"].isin(type_sel)]
-        if code_sel:
-            filtered = filtered[filtered["TRADING_CODE"].isin(code_sel)]
-        if query:
-            q = query.lower()
-            mask = (filtered["TITLE"].str.lower().str.contains(q, regex=False)
-                    | filtered["NEWS"].str.lower().str.contains(q, regex=False)
-                    | filtered["COMPANY_NAME"].str.lower().str.contains(q, regex=False)
-                    | filtered["TRADING_CODE"].str.lower().str.contains(q, regex=False))
-            filtered = filtered[mask]
-
-        st.caption(f"{len(filtered)} of {len(day_news)} disclosures")
-        st.dataframe(
-            filtered.sort_values("TIME", ascending=False)[
-                ["TIME", "TRADING_CODE", "COMPANY_NAME", "NEWS_TYPE", "TITLE", "NEWS"]],
-            width="stretch",
-            hide_index=True,
-            column_config={
-                "TIME": "Time",
-                "TRADING_CODE": "Code",
-                "COMPANY_NAME": "Company",
-                "NEWS_TYPE": "Type",
-                "TITLE": st.column_config.TextColumn("Title", width="medium"),
-                "NEWS": st.column_config.TextColumn("Details", width="large"),
-            },
-        )
+        st.info(investment_dashboard.OFF_TEXT)
 
 # --------------------------------------------------------------------------- #
-# Regulatory updates
+# Investment report
 # --------------------------------------------------------------------------- #
-with tab_reg:
-    reg_date = datetime.now(DHAKA_TZ).strftime("%Y-%m-%d") if selected_str == latest_date else selected_str
-    st.html(market_view.regulatory_html(reg_date))
-    updates, offers, _ = regulatory.load()
-    link = st.column_config.LinkColumn("Document", display_text="Open")
-    st.subheader("Search all updates")
-    r1, r2, r3 = st.columns([2, 1, 1])
-    reg_query = r1.text_input("Search title or summary", placeholder="e.g. margin, IPO, dividend")
-    kind_sel = r2.multiselect("Kind", sorted(updates["KIND"].unique()))
-    source_sel = r3.multiselect("Source", sorted(updates["SOURCE"].unique()))
-    found = updates[updates["DATE"] <= reg_date].assign(SUMMARY=updates["NOTE"].where(updates["NOTE"] != "", updates["DETAILS"]))
-    if kind_sel:
-        found = found[found["KIND"].isin(kind_sel)]
-    if source_sel:
-        found = found[found["SOURCE"].isin(source_sel)]
-    if reg_query:
-        found = found[(found["TITLE"] + " " + found["SUMMARY"]).str.contains(reg_query, case=False, regex=False)]
-    st.caption(f"{len(found):,} updates")
-    st.dataframe(found[["DATE", "SOURCE", "KIND", "TITLE", "SUMMARY", "URL"]], width="stretch", hide_index=True, column_config={
-        "DATE": "Date", "SOURCE": "Source", "KIND": "Kind", "TITLE": st.column_config.TextColumn("Title", width="large"),
-        "SUMMARY": st.column_config.TextColumn("Summary", width="large"), "URL": link})
-    st.subheader("All IPOs, QIOs, repeat offers and rights issues")
-    st.dataframe(offers[offers["DATE"] <= reg_date].assign(AMOUNT_CRORE=pd.to_numeric(offers["AMOUNT_CRORE"], errors="coerce")),
-                 width="stretch", hide_index=True, column_config={
-        "DATE": "Consent", "TYPE": "Type", "COMPANY": "Company", "OPEN": "Opens", "CLOSE": "Closes",
-        "AMOUNT_CRORE": st.column_config.NumberColumn("Tk crore", format="%.2f"), "URL": link})
-
-# --------------------------------------------------------------------------- #
-# Infographic, with downloads
-# --------------------------------------------------------------------------- #
-with tab_info:
-    report = infographic.build(trades.drop(columns="DATE_DT"), news, selected_str, read_brief(selected_str))
-    pages = st.selectbox("Version", list(infographic.PAGES), format_func=infographic.PAGES.get,
-                         help="Applies to the preview and to the PDF, Word and PNG downloads.")
-    if infographic.find_browser() is None:
-        st.warning("Downloads need Microsoft Edge, Google Chrome or Chromium on the computer that runs this dashboard.")
+if page == "Investment report":
+    if signals_on:
+        investment_dashboard.page_report(st, load_ranking(mtimes, selected_str), prediction_engine.load_validation() if selected_str == latest_date else {},
+                                         load_engine(mtimes))
     else:
-        for column, (kind, label) in zip(st.columns(3), (("pdf", "PDF"), ("docx", "Word"), ("png", "PNG image"))):
-            missing = kind == "docx" and importlib.util.find_spec("docx") is None
-            # The file is made when the button is clicked, which takes a few seconds.
-            column.download_button(f"Download {label}", data=lambda k=kind, n=pages: infographic.MAKERS[k](report, n),
-                                   file_name=infographic.file_name(selected_str, kind, pages), mime=infographic.FORMATS[kind],
-                                   on_click="ignore", width="stretch", disabled=missing,
-                                   help="Install python-docx to use this." if missing else None)
-    st.html(infographic.CSS + market_view.svg_to_images(infographic.report_html(report, pages)))
+        st.info(investment_dashboard.OFF_TEXT)
 
 st.caption("Data: Dhaka Stock Exchange (dse.com.bd) and BSEC (sec.gov.bd). AI commentary is generated by an AI model from that data "
            "and is not investment advice.")
