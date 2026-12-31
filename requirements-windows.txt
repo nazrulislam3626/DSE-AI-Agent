@@ -19,3 +19,5 @@ pypdf==7.4.2
 python-docx==1.2.0
 lxml==5.4.0
 openpyxl==3.1.5
+# Lets company_data.py use the certificates of Windows
+truststore==0.10.4

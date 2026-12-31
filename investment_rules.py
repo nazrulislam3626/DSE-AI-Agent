@@ -10,12 +10,15 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-ENGINE_VERSION = "1.0"
+ENGINE_VERSION = "1.1"
 
-# --- Composite score: seven parts, 100 points -------------------------------------------------- #
-WEIGHTS = {"momentum": 20, "technical": 15, "fundamental": 20, "disclosure": 15, "governance": 15,
+# --- Composite score: eight parts, 100 points -------------------------------------------------- #
+# Version 1.1 (31 Dec 2026) added ownership and raised fundamentals, once company figures were collected daily.
+# The ten points came from momentum, technical and governance (5 each; governance also cuts the score as a risk).
+# This is a judgement about what the data can support. It was not fitted to past returns.
+WEIGHTS = {"momentum": 15, "technical": 10, "fundamental": 25, "ownership": 10, "disclosure": 15, "governance": 10,
            "liquidity": 10, "market": 5}
-LABELS = {"momentum": "Volume and price momentum", "technical": "Technical analysis", "fundamental": "Fundamental strength",
+LABELS = {"momentum": "Volume and price momentum", "technical": "Technical analysis", "fundamental": "Fundamental strength", "ownership": "Shareholding and foreign flow",
           "disclosure": "PSI and disclosures", "governance": "Regulatory and governance", "liquidity": "Liquidity and size",
           "market": "Sector and market"}
 
@@ -69,6 +72,8 @@ MARKET_RULES = (
      "in December said DSE had not confirmed that date.", "https://assetick.com/learn/articles/scrip-netting-and-t1", "2026-12-31"),
     ("Scrip netting", "Same-day buy and sell, for 27 DS30 shares from 27 December 2026. Not for Z shares or margin accounts.",
      "https://www.thedailystar.net/business/economy/news/dse-allows-same-day-trading-27-stocks-dec-27-4368156", "2026-12-31"),
+    ("Sponsor and director holding", "Sponsors and directors must jointly hold at least 30% of a listed company.",
+     "https://today.thefinancialexpress.com.bd/print/regulator-plans-crackdown-on-non-compliant-sponsor-directors-1770655578", "2026-12-31"),
     ("Margin loans", "Only A and B shares with a P/E of 40 or less qualify (rules amended in August 2026). The engine uses the same "
      "P/E as its ceiling for a BUY.",
      "https://thefinancialexpress.com.bd/bangladesh/revised-margin-rules-gazetted-to-broaden-credit-access-limit-risks", "2026-12-31"),
