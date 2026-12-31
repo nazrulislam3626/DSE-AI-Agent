@@ -43,7 +43,7 @@ CSS = f"""
 .sc .hd .g{{font-size:14px;font-weight:800;letter-spacing:.4px;background:#fff;border-radius:6px;padding:5px 11px;white-space:nowrap}}
 .sc .hd .s{{font-size:13px;margin-top:6px;color:#d3def5;max-width:545px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 .sc .hd .w{{text-align:right;white-space:nowrap;font-size:12px;color:#d3def5}}.sc .hd .w b{{display:block;font-size:15px;color:#fff}}
-.sc .bd>*{{flex-shrink:0}}.sc .bd{{flex:1;min-height:0;padding:13px 32px 0;display:flex;flex-direction:column;gap:11px}}
+.sc .bd>*{{flex-shrink:0}}.sc .bd{{flex:1;min-height:0;padding:13px 32px 0;display:flex;flex-direction:column;justify-content:space-between;gap:11px}}
 .sc .bx{{border:1px solid {LINE};border-radius:8px;padding:9px 14px;min-width:0}}
 .sc .t{{font-size:13px;font-weight:800;display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:5px}}
 .sc .n{{font-size:11px;font-weight:500;color:{MUTED}}}
@@ -54,7 +54,7 @@ CSS = f"""
 .sc .kp>div{{background:#f1f5fb;border-radius:8px;padding:6px 12px}}
 .sc .k{{font-size:11px;font-weight:600;color:{MUTED}}}.sc .v{{font-size:18px;font-weight:800;line-height:1.35;white-space:nowrap}}
 .sc .r1{{display:grid;grid-template-columns:1fr 250px;gap:12px}}.sc .r2{{display:grid;grid-template-columns:1fr 292px;gap:12px}}
-.sc .r3{{flex:1;min-height:0;display:grid;grid-template-columns:repeat(3,1fr);gap:12px}}
+.sc .r3{{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}}
 .sc svg{{display:block;width:100%;height:auto}}
 .sc .f{{display:grid;grid-template-columns:172px 1fr 26px 76px;gap:9px;align-items:center;padding:3.5px 0}}
 .sc .f u{{display:block;height:11px;background:#e9eef6;border-radius:0 3px 3px 0;text-decoration:none}}.sc .f u i{{display:block;height:100%;background:{BLUE};border-radius:0 3px 3px 0}}
@@ -107,10 +107,10 @@ def score_svg(score: float) -> str:
     s = min(100, max(0, score))
     out = [f'<svg viewBox="0 0 {w} 48" role="img" aria-label="Risk-adjusted score {score:.0f} of 100">',
            f'<rect x="6" y="20" width="488" height="10" rx="5" fill="#e3eaf5"/><rect x="6" y="20" width="{max(10, x(s) - 6):.1f}" height="10" rx="5" fill="{BLUE}"/>']
-    for limit, label in ((rules.WATCH_SCORE, f"{rules.WATCH_SCORE} avoid below"), (rules.BUY_SCORE, f"{rules.BUY_SCORE} needed for BUY")):
-        out.append(f'<line x1="{x(limit):.1f}" x2="{x(limit):.1f}" y1="15" y2="35" stroke="{INK}" stroke-width="1.5"/>')
+    for limit, label in ((rules.WATCH_SCORE, f"below {rules.WATCH_SCORE}: AVOID"), (rules.BUY_SCORE, f"{rules.BUY_SCORE} or more for BUY")):
+        out.append(f'<line x1="{x(limit):.1f}" x2="{x(limit):.1f}" y1="9" y2="36" stroke="{INK}" stroke-width="1.5"/>')
         out.append(_text(x(limit), 46, label, MUTED, 10.5, "end" if limit == rules.WATCH_SCORE else "start"))
-    out.append(f'<circle cx="{x(s):.1f}" cy="25" r="8" fill="{BLUE}" stroke="#fff" stroke-width="2.5"/>')
+    out.append(f'<circle cx="{x(s):.1f}" cy="25" r="7" fill="{BLUE}" stroke="#fff" stroke-width="2"/>')
     return "".join(out) + "</svg>"
 
 
@@ -187,12 +187,13 @@ def tiles(r: dict) -> list[tuple[str, str, str, str, str]]:
     f = r["fundamentals"] or {}
     pe, eps, growth, cap = f.get("pe"), f.get("eps"), f.get("eps_growth"), f.get("market_cap_mn")
     pe_note = (f"sector median {f['sector_pe']:.1f}" if ok(f.get("sector_pe")) else "no sector figure") if ok(pe) else "loss-making" if ok(eps) and eps <= 0 else "not available"
+    doubt = any("NAV" in x for x in f.get("issues") or [])
     return [
         ("30-session return", move(r["r30"]), tone(r["r30"]), f"7 sessions {move(r['r7'])}", ""),
         ("Volume", f"{num(r['vol_ratio'], 1)}x average" if ok(r["vol_ratio"]) else "–", "", f"{num(r['volume'] / 1e6)}m shares traded", ""),
         ("P/E", num(pe, 1), "", pe_note, ""),
         ("EPS", f"Tk {num(eps)}" if ok(eps) else "–", "", f"{move(growth)} growth" if ok(growth) else "growth not available", tone(growth)),
-        ("NAV per share", f"Tk {num(f.get('nav'))}" if ok(f.get("nav")) else "–", "", f"price is {f['pb']:.1f}x NAV" if ok(f.get("pb")) else "not available", ""),
+        ("NAV per share", f"Tk {num(f.get('nav'))}" if ok(f.get("nav")) else "–", "", "source figures disagree" if doubt else f"price is {f['pb']:.1f}x NAV" if ok(f.get("pb")) else "not available", "down" if doubt else ""),
         ("Market value", f"Tk {num(cap / 10, 0)} crore" if ok(cap) else "–", "", f"free float {f['free_float']:.2f}%" if ok(f.get("free_float")) else "free float not available", ""),
         ("Dividend yield", num(f.get("dividend_yield"), 1, "%"), "", f"credit rating {esc(f['credit_rating'])}" if f.get("credit_rating") else "cash dividend, last year", ""),
         ("Risk score", f"{r['risk']:.0f} of 100", "", f"{r['risk_level']} risk" + (f", {r['volatility']:.0f}% volatility" if ok(r["volatility"]) else ""), "risk")]

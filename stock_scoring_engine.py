@@ -306,7 +306,7 @@ class Engine:
         if num("r7") and num("rel7") and v["rel7"] > 3:
             good.insert(0, f"it rose {v['r7']:.1f}% in 7 sessions, {v['rel7']:.1f} points more than DSEX" if v["r7"] > 0 else "it fell less than DSEX over 7 sessions")
         if num("vol_ratio") and v["vol_ratio"] >= 1.5:
-            good.append(f"volume is {v['vol_ratio']:.1f} times its average")
+            good.append(f"volume on the day was {v['vol_ratio']:.1f} times its average")
         for e in sorted(v["events"].to_dict("records"), key=lambda e: (-e["MATERIALITY"], e["DATE"])):
             if e["DIRECTION"] and e["MATERIALITY"] >= 2:
                 (good if e["DIRECTION"] > 0 else bad).append(f"{e['CATEGORY'][0].lower() + e['CATEGORY'][1:]} on {mv.day_label(e['DATE'])}"
@@ -332,7 +332,7 @@ class Engine:
         if num("rsi") and v["rsi"] < rules.RSI_OVERSOLD:
             bad.append(f"RSI is {v['rsi']:.0f}, oversold")
         if v["volume_divergence"]:
-            bad.append("price is rising on shrinking volume")
+            bad.append("over 5 sessions the price rose while average volume fell")
         if v["at_limit"]:
             bad.append("it closed at or near its daily price limit, so orders may not fill")
         if v["past_limit"]:
