@@ -158,7 +158,7 @@ The files are not committed to git. No AI key or paid service is needed. The pag
 4. Check **Settings → Actions → General → Workflow permissions**. If your organization restricts it, choose **Read and write permissions**. The workflow already declares `contents: write`.
 5. Test it: **Actions → Daily DSE AI Pipeline → Run workflow**. Tick **force** on a non-trading day.
 
-The schedule `0 9 * * 0-4` runs at 09:00 UTC (15:00 in Dhaka), Sunday to Thursday, about an hour after the 14:00 close. GitHub can delay scheduled runs by several minutes at busy times. In public repositories, GitHub also turns off scheduled workflows after 60 days without repository activity. If that happens, re-enable the workflow from the Actions tab.
+The schedule `0 9 * * 0-4` runs at 09:00 UTC (15:00 in Dhaka), Sunday to Thursday, about an hour after the 14:00 close. GitHub often starts scheduled runs hours late. A late run, even after midnight, stores the latest finished session under its own date. In public repositories, GitHub also turns off scheduled workflows after 60 days without repository activity. If that happens, re-enable the workflow from the Actions tab.
 
 ## 3. Deploy the dashboard to Streamlit Community Cloud
 

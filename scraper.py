@@ -239,7 +239,9 @@ def scrape_prices_json(session: requests.Session, force: bool) -> pd.DataFrame:
     if "BOARD" in df.columns and (df["BOARD"] == "PUBLIC").any():
         df = df[df["BOARD"] == "PUBLIC"].copy()
 
-    trade_date = session_date if (force and session_date) else today
+    if force and not session_date:
+        raise RuntimeError("Price snapshot JSON gave no session date.")
+    trade_date = session_date if force else today
     return finalize_trades(df, trade_date, source="dse.com.bd/api/live/snapshot")
 
 
@@ -294,7 +296,9 @@ def scrape_prices_html(session: requests.Session, force: bool) -> pd.DataFrame:
     if not records:
         raise RuntimeError("Share price table had no data rows.")
 
-    trade_date = page_date if (force and page_date) else today
+    if force and not page_date:
+        raise RuntimeError("Price page gave no session date.")
+    trade_date = page_date if force else today
     return finalize_trades(pd.DataFrame(records), trade_date, source="old.dsebd.org (HTML)")
 
 
