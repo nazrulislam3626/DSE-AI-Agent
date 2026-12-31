@@ -27,6 +27,7 @@ import infographic
 import investment_rules as rules
 import market_view as mv
 import prediction_engine
+import share_infographic
 import stock_scoring_engine as engine_mod
 
 BLUE, ORANGE, GREY = "#1746c8", "#c2570c", "#8a97a8"
@@ -132,7 +133,7 @@ def card_html(r: dict, result: dict, validation: dict, panel=None) -> str:
     f, p, o = r["fundamentals"] or {}, r["plan"], r["ownership"] or {}
     bars = "".join(f'<div><div class="k">{rules.LABELS[k]}</div><b>{"no data" if s is None else f"{s:.0f}"}</b> <span class="n">× {rules.WEIGHTS[k]}%'
                    + (f" = {s * rules.WEIGHTS[k] / 100:.1f}" if s is not None else "") + f'</span><div class="t"><i style="width:{s or 0:.0f}%"></i></div></div>' for k, s in r["scores"].items())
-    facts = [("Close", f"Tk {num(r['close'])} ({num(r['pct_change'], 1, '%', True)})"),
+    facts = [("Close", f"Tk {num(r['close'])} ({num(r['r1'] if r['r1'] == r['r1'] else r['pct_change'], 1, '%', True)})"),
              ("Returns 1 / 3 / 7 / 30", " / ".join(num(r[f"r{n}"], 1, "%", True) if r[f"r{n}"] == r[f"r{n}"] else "–" for n in (1, 3, 7, 30))),
              ("Average volume 1 / 3 / 7 / 30", " / ".join(f"{r[f'vol{n}'] / 1e6:.2f}m" if r[f"vol{n}"] == r[f"vol{n}"] else "–" for n in (1, 3, 7, 30))),
              ("Volume against average", num(r["vol_ratio"], 1, "x")),
@@ -172,7 +173,7 @@ def card_html(r: dict, result: dict, validation: dict, panel=None) -> str:
 
 
 def names(result: dict, news: pd.DataFrame) -> None:
-    known = {c: n for c, n in news[["TRADING_CODE", "COMPANY_NAME"]].itertuples(index=False) if n and n != c} if len(news) else {}
+    known = company_data.names() | {c: n for c, n in news[["TRADING_CODE", "COMPANY_NAME"]].itertuples(index=False) if n and n != c} if len(news) else {}
     for code, r in result["rows"].items():
         r["company"] = known.get(code, "")
 
@@ -241,9 +242,30 @@ def to_pdf(result: dict, validation: dict, panel) -> bytes:
 # --------------------------------------------------------------------------- #
 # Streamlit pages
 # --------------------------------------------------------------------------- #
+def infographic_section(st, rows: list[dict], result: dict, panel, key: str) -> None:
+    """Preview and downloads of the one-page share infographics."""
+    st.subheader("Share infographic")
+    date, browser = result["date"], infographic.find_browser() is not None
+    r = rows[0]
+    if len(rows) > 1:
+        r = rows[st.selectbox("Share", range(len(rows)), format_func=lambda i: f"{rows[i]['rank']}. {rows[i]['code']} · {rows[i]['signal']}", key=f"{key}_share")]
+    if not browser:
+        st.info("The downloads need Edge, Chrome or Chromium on this computer. The preview works without it.")
+    files = [(f"{r['code']} as PDF", "pdf", "application/pdf", r["code"], lambda: share_infographic.to_pdf([r], result, panel)),
+             (f"{r['code']} as PNG", "png", "image/png", r["code"], lambda: share_infographic.to_pngs([r], result, panel)[0])]
+    if len(rows) > 1:
+        files += [(f"All {len(rows)} in one PDF", "pdf", "application/pdf", None, lambda: share_infographic.to_pdf(rows, result, panel)),
+                  (f"All {len(rows)} as PNG (ZIP)", "zip", "application/zip", None, lambda: share_infographic.to_zip(rows, result, panel))]
+    for column, (label, kind, mime, code, make) in zip(st.columns(4), files):
+        column.download_button(label, data=make, file_name=share_infographic.file_name(date, kind, code), mime=mime, key=f"{key}_{kind}_{code or 'all'}",
+                               on_click="ignore", width="stretch", disabled=not browser)
+    st.html(share_infographic.CSS + mv.svg_to_images(share_infographic.page_html(r, result, panel)))
+
+
 def page_top(st, result: dict, validation: dict, panel) -> None:
     st.html(mv.CSS + CSS + summary_html(result))
     if result["top"]:
+        infographic_section(st, result["top"], result, panel, "top")
         st.subheader("Evidence for each share")
         for r in result["top"]:
             with st.expander(f"{r['rank']}. {r['code']} · {r['signal']} · risk-adjusted {r['risk_adjusted']:.0f}", expanded=r["rank"] == 1):
@@ -327,6 +349,7 @@ def page_deep(st, result: dict, validation: dict, panel, code: str) -> None:
         return
     if rules.signals_enabled():
         st.html(mv.CSS + CSS + f'<div class="dse" style="border:0">{card_html(r, result, validation, panel)}</div>')
+        infographic_section(st, [r], result, panel, "one")
     f = r["fundamentals"]
     st.subheader("Company figures")
     if not f:
@@ -479,6 +502,8 @@ def main() -> int:
         except Exception as exc:  # noqa: BLE001 - one format failing must not stop the others
             log.error("%s failed: %s", kind, exc)
             failed += 1
+    if result["top"]:
+        failed += share_infographic.save(result["top"], result, engine.panel)
     return 1 if failed else 0
 
 

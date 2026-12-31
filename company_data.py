@@ -38,6 +38,7 @@ BASE = Path(__file__).resolve().parent
 DATA_DIR = BASE / "data"
 FIGURES_CSV, HOLDINGS_CSV, FOREIGN_CSV = DATA_DIR / "company_figures.csv", DATA_DIR / "shareholding.csv", DATA_DIR / "foreign_trades.csv"
 CHECKED_CSV = DATA_DIR / "company_pages_checked.csv"
+NAMES_CSV = DATA_DIR / "company_names.csv"
 SITE = "https://www.cse.com.bd"
 EPS_URL, PAGE_URL = f"{SITE}/market/pe_ratio", f"{SITE}/company/companydetails/"
 FIGURE_COLS = ["TRADING_CODE", "SEEN", "EPS_AUDITED", "EPS_ANNUALISED", "INTERIM_MONTHS", "FACE_VALUE", "SHARES_MN", "PAID_UP_MN", "RESERVE_MN", "NAV", "NAV_YEAR",
@@ -199,6 +200,42 @@ def _write(df: pd.DataFrame, path: Path) -> None:
     tmp.replace(path)
 
 
+def parse_names(html: str) -> dict[str, str]:
+    """Trading code to company name, from the search list on every CSE page."""
+    found = {}
+    for option in BeautifulSoup(html, "html.parser").find_all("option"):
+        code, mark, name = option.get_text(" ", strip=True).partition(" | ")
+        if mark and re.fullmatch(r"[A-Z0-9&()-]+", code) and name.strip():
+            found[code] = tidy_name(name.strip(), code)
+    return found
+
+
+INITIALS = {"AB", "ACI", "ADN", "AFC", "AMCL", "CVO", "IBBL", "BD", "DBH", "EBL", "EXIM", "GQ", "ICB", "IDLC", "IFIC", "IPDC", "IT", "UCB", "II", "III", "IV"}
+
+
+def tidy_name(name: str, code: str) -> str:
+    """JAMUNA BANK PLC. becomes Jamuna Bank PLC. Initials keep their capitals."""
+    if name != name.upper():
+        return name
+    words = []
+    for word in name.split():
+        bare = word.strip(".,()&'")
+        keep = bare in INITIALS or bare == code and len(bare) <= 5 or bare.isalpha() and not re.search("[AEIOUY]", bare) and bare != "LTD"
+        words.append(word if keep else re.sub(r"\d*[A-Z]+(?:'S)?", lambda m: m.group().capitalize(), word))
+    return re.sub(r"\b(And|Of|The|For)\b", lambda m: m.group().lower() if m.start() else m.group(), " ".join(words))
+
+
+def store_names(new: dict[str, str]) -> None:
+    if len(new) >= 100:  # fewer means the page changed, so the stored list stays
+        _write(pd.DataFrame(sorted({**names(), **new}.items()), columns=["TRADING_CODE", "COMPANY_NAME"]), NAMES_CSV)
+
+
+def names() -> dict[str, str]:
+    if not NAMES_CSV.exists():
+        return {}
+    return dict(pd.read_csv(NAMES_CSV, dtype=str, keep_default_na=False)[["TRADING_CODE", "COMPANY_NAME"]].itertuples(index=False))
+
+
 def store_figures(new: dict[str, dict], seen: str) -> int:
     """Add a row only when something changed. Older rows stay, so a look back finds what was known then."""
     old = read(FIGURES_CSV, FIGURE_COLS)
@@ -237,9 +274,11 @@ def collect(pages: int = DAILY_PAGES, delay: float = DELAY_SECONDS) -> int:
     listed = list(day["TRADING_CODE"])
     today = datetime.now(pytz.timezone("Asia/Dhaka")).strftime("%Y-%m-%d")
     s = session()
-    eps = parse_eps(get(s, EPS_URL))
+    page = get(s, EPS_URL)
+    eps = parse_eps(page)
     if len(eps) < 100:
         raise RuntimeError(f"Only {len(eps)} rows in the EPS table: the page may have changed, so nothing was stored.")
+    store_names(parse_names(page))
     known = set(eps["TRADING_CODE"])
     found = {r["TRADING_CODE"]: {**{k: (None if v != v else v) for k, v in r.items()}, "SOURCE_URL": PAGE_URL + r["TRADING_CODE"]} for r in eps.to_dict("records") if r["TRADING_CODE"] in set(listed)}
     log.info("EPS table: %d companies, %d of them on DSE.", len(eps), len(found))

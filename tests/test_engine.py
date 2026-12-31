@@ -43,7 +43,7 @@ def make_news(*items):
 def world(tmp_path, monkeypatch):
     """Synthetic data in an empty data folder, so stored market data never affects a test."""
     monkeypatch.setattr(eng.mv, "DATA_DIR", tmp_path)
-    for name in ("FIGURES_CSV", "HOLDINGS_CSV", "FOREIGN_CSV", "CHECKED_CSV"):
+    for name in ("FIGURES_CSV", "HOLDINGS_CSV", "FOREIGN_CSV", "CHECKED_CSV", "NAMES_CSV"):
         monkeypatch.setattr(cd, name, tmp_path / f"{name}.csv")
     monkeypatch.setattr(eng, "HISTORY_CSV", tmp_path / "recommendations.csv")
     monkeypatch.setattr(fa, "FUNDAMENTALS_CSV", tmp_path / "fundamentals.csv")
@@ -194,7 +194,7 @@ def test_buy_is_possible_and_needs_a_source(world, monkeypatch):
     assert any(r["signal"] == "BUY" for r in eng.Engine(trades, news).rank(dates[-1])["top"])
     accounts(tmp, codes, SOURCE_URL="")
     assert not any(r["signal"] == "BUY" for r in eng.Engine(trades, news).rank(dates[-1])["top"])
-    accounts(tmp, codes, PUBLISHED="2027-01-01")  # not yet published on the ranking date
+    accounts(tmp, codes, PUBLISHED="2099-01-01")  # not yet published on the ranking date
     assert eng.Engine(trades, news).rank(dates[-1])["with_fundamentals"] == 0
 
 
