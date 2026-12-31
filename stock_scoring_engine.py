@@ -154,7 +154,8 @@ class Engine:
         by_code = dict(tuple(events[~events["CATEGORY"].isin(da.ROUTINE)].groupby("TRADING_CODE")))
         funds = fa.table(events, x["close"], x["sector"], date)
         regime = market_regime(self.index, date)
-        news_days = events["DATE"].nunique()
+        # Days of stored company news only. A regulator's release naming one company says nothing about the others.
+        news_days = self.news.loc[self.news["DATE"] <= date, "DATE"].nunique()
 
         liquid = x[(x["turnover20"] >= rules.MIN_AVG_TURNOVER_MN) & ~x["category"].isin(rules.EXCLUDED_CATEGORIES)]
         momentum = pd.DataFrame({"rel7": pct_rank(liquid["rel7"]), "r30": pct_rank(liquid["r30"]), "vol_ratio": pct_rank(liquid["vol_ratio"]),

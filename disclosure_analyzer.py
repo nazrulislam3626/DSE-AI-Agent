@@ -8,6 +8,7 @@ an announcement no rule recognises stays neutral. Only official DSE and BSEC ite
 
 from __future__ import annotations
 
+import html
 import re
 from datetime import datetime
 
@@ -34,9 +35,9 @@ RULES = [(re.compile(p, re.I | re.S), *rest) for p, *rest in (
      "Operations closed", -1, 5, 70, FACT),
     (r"lifting of suspension|suspension (?:has been |is )?lifted|resumption of (?:production|business|operation)|resumed? (?:production|operation)",
      "Business resumed", 1, 3, 0, FACT),
-    (r"bsec order.{0,80}suspension|suspension of trading|suspend(?:ed)? (?:the )?trading|trading.{0,30}suspended (?:until|till|for an indefinite)",
+    (r"bsec order.{0,80}suspension|trad(?:e|ing) suspension of|suspension of trading|suspend(?:ed)? (?:the )?trading|trading.{0,30}suspended (?:until|till|for an indefinite)",
      "Trading suspension", -1, 5, 60, FINAL),
-    (r"(?:(?:imposed|levied) (?:an? )?(?:monetary |financial )?(?:fine|penalt)|\bfined\b|\bfine of|penalt(?:y|ies) (?:of|on)|sanction(?:ed|s) (?:on|against)|insider trading.{0,40}(?:found|proved)|manipulat.{0,40}(?:found|proved))",
+    (r"(?:(?:imposed|levied) (?:an? )?(?:monetary |financial )?(?:fine|penalt)|\bfined\b|\bfine of|penalt(?:y|ies) (?:of|on|over|against|imposed)|sanction(?:ed|s) (?:on|against)|insider trading.{0,40}(?:found|proved)|manipulat.{0,40}(?:found|proved))",
      "Enforcement action", -1, 5, 60, FINAL),
     (r"show[- ]cause|investigation (?:committee|into|against)|enquiry committee|inquiry committee|under investigation",
      "Investigation", -1, 4, 35, INVESTIGATION),
@@ -190,16 +191,20 @@ def regulatory_mentions(news: pd.DataFrame, date: str, days: int = 365) -> pd.Da
     names = {k: v for k, v in names.items() if len(k) >= 7 and " " in k}
     rows = []
     for u in updates.to_dict("records"):
-        text = f"{u['TITLE']}. {u['DETAILS']} {u.get('NOTE', '')}".strip()
+        note = html.unescape(u.get("NOTE") or "")
+        text = html.unescape(f"{u['TITLE']}. {u['DETAILS']} {note}").strip()
         flat = f" {_core(text)} "
+        # One release often covers several companies, so only the statements that name a company count for it.
+        parts = [(p, f" {_core(p)} ") for p in re.split(r";\s*|\.\s+(?=[A-Z])", text)]
         for key, (code, name) in names.items():
             if f" {key} " not in flat:
                 continue
-            category, direction, materiality, points, stage = classify("", text)
+            category, direction, materiality, points, stage = classify("", ". ".join(p for p, c in parts if f" {key} " in c))
             if category not in LASTING:
                 category, direction, materiality, points, stage = "Named in a regulator's release", 0, 2, 0, FACT
             rows.append([u["DATE"], "", code, name, category, direction, materiality, points, stage, u["TITLE"], text,
-                         IMPLICATIONS.get(category, "Read the document: being named is not a finding."), u["SOURCE"], u["URL"]])
+                         IMPLICATIONS.get(category, "Read the document: being named is not a finding.")
+                         + (" Based on an English note about a Bangla release, so check the original." if f" {key} " in f" {_core(note)} " else ""), u["SOURCE"], u["URL"]])
     return pd.DataFrame(rows, columns=COLUMNS)
 
 

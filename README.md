@@ -82,7 +82,7 @@ python -m pytest tests            # pip install pytest first
 
 **Forecasts.** Logistic regression, random forest and gradient boosting are tested on sessions they never saw, for 5 and 20 sessions ahead. A probability is shown only after at least 120 sessions (5 ahead) or 250 sessions (20 ahead), 12 separate test periods, an AUC of 0.53 and a calibration error of 5% or less. Until then the page says why nothing is shown.
 
-**Known limits.** Older sessions carry today's category and sector. Companies that were delisted are missing. Dividends are not added to returns. Rules read English text, so Bangla scans are not checked for enforcement. The market rules in `investment_rules.py` carry a source and the date they were checked; check them again when BSEC or DSE changes them.
+**Known limits.** Older sessions carry today's category and sector. Companies that were delisted are missing. Dividends are not added to returns. Rules read English text, so a Bangla BSEC release counts only when it has an English note. A release is matched to a company by name, and only companies with stored DSE news have a stored name. The market rules in `investment_rules.py` carry a source and the date they were checked; check them again when BSEC or DSE changes them.
 
 **Public copies.** `STOCK_SIGNALS` turns named signals `on` or `off`. They are on by default on your own computer and off in GitHub Actions and on Streamlit Community Cloud. To turn them on there, add a repository variable (Actions) and an app secret (Streamlit) named `STOCK_SIGNALS` with the value `on`. Check first whether publishing them needs registration under the BSEC (Research Analysis) Rules, 2013.
 

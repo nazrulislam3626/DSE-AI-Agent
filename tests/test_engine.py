@@ -112,6 +112,7 @@ def test_missing_session_is_not_a_corporate_action(world):
     ("Category Change", "will be placed in 'A' category from existing 'B' category", "Category raised", 1),
     ("Lifting of Suspension & Resumption of Marine Cargo Insurance Business", "IDRA has lifted the suspension", "Business resumed", 1),
     ("BSEC consent to issue Subordinated Certificate", "adhere to the conditions imposed by BSEC. Subordinated bond", "Debt or preference issue", 0),
+    ("Trade suspension of a sukuk", "Trade suspension of Beximco Green Sukuk", "Trading suspension", -1),
     ("Regarding venue of AGM", "Refer to earlier news regarding Dividend Declaration", "Meeting or company notice", 0),
     ("Penalty", "BSEC has imposed a fine of Tk 1 crore on the company", "Enforcement action", -1),
 ])
@@ -151,6 +152,31 @@ def test_no_buy_without_accounts(world):
     result = eng.Engine(trades, make_news((dates[0], "S00", "Notice", "x"))).rank(dates[-1])
     assert result["top"] and all(r["signal"] == "WATCH" and r["coverage"] == 0.8 for r in result["top"])
     assert any("verified EPS" in x for x in result["top"][0]["unmet"])
+
+
+def test_a_regulator_release_does_not_count_as_company_news(world, monkeypatch):
+    """Before company news starts, disclosure and governance stay missing, even if BSEC named one company."""
+    trades, dates, _ = world
+    release = pd.DataFrame([[dates[20], "BSEC", "Press release", "S03 Industries PLC. was named", "", "https://example.com", ""]],
+                           columns=["DATE", "SOURCE", "KIND", "TITLE", "DETAILS", "URL", "NOTE"])
+    monkeypatch.setattr(da.regulatory, "load", lambda: (release, None, {}))
+    engine = eng.Engine(trades, make_news((dates[30], "S03", "Notice", "x")))
+    assert len(engine.events[engine.events["DATE"] == dates[20]]) == 1
+    before, after = engine.rank(dates[25])["rows"]["S00"], engine.rank(dates[30])["rows"]["S00"]
+    assert before["scores"]["disclosure"] is None and before["scores"]["governance"] is None and before["coverage"] == 0.5
+    assert after["scores"]["disclosure"] is not None and after["coverage"] == 0.8
+
+
+def test_a_release_on_several_companies_is_read_company_by_company(monkeypatch):
+    """Wording taken from a real Commission meeting note."""
+    note = ("1042nd Commission meeting. Decisions include: Runner Automobiles PLC may issue Tk 250 crore of preference shares; minimum block-market order raised; "
+            "penalties over irregularities at Sonali Paper &amp; Board Mills and unpaid dividends at Aamra Technologies.")
+    release = pd.DataFrame([["2026-12-08", "BSEC", "Press release", "x", "", "https://example.com", note]], columns=["DATE", "SOURCE", "KIND", "TITLE", "DETAILS", "URL", "NOTE"])
+    monkeypatch.setattr(da.regulatory, "load", lambda: (release, None, {}))
+    names = pd.DataFrame([["RUNNERAUTO", "Runner Automobiles PLC."], ["AAMRATECH", "aamra technologies limited"], ["SONALIPAPR", "Sonali Paper & Board Mills Ltd."]], columns=["TRADING_CODE", "COMPANY_NAME"])
+    got = da.regulatory_mentions(names, "2026-12-30").set_index("TRADING_CODE")
+    assert got.loc["RUNNERAUTO", "GOVERNANCE_POINTS"] == 0
+    assert list(got.loc[["AAMRATECH", "SONALIPAPR"], "CATEGORY"]) == ["Enforcement action"] * 2 and "check the original" in got.loc["AAMRATECH", "IMPLICATION"]
 
 
 def test_buy_is_possible_and_needs_a_source(world, monkeypatch):
