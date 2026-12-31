@@ -41,7 +41,9 @@ jobs:
 
       - name: Scrape DSE prices and news
         id: scrape
-        run: python scraper.py ${{ inputs.force && '--force' || '' }}
+        # Scheduled runs often start hours late, even after midnight in Dhaka. --force stores the
+        # latest finished session under its own date, so a late run no longer skips the day.
+        run: python scraper.py ${{ (github.event_name == 'schedule' || inputs.force) && '--force' || '' }}
 
       - name: Collect BSEC and DSE regulatory updates
         continue-on-error: true
