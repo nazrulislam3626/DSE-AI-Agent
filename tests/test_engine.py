@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import agent  # noqa: E402
 import backtesting_engine  # noqa: E402
+import company_data as cd  # noqa: E402
 import disclosure_analyzer as da  # noqa: E402
 import fundamental_analyzer as fa  # noqa: E402
 import investment_rules as rules  # noqa: E402
@@ -42,6 +43,8 @@ def make_news(*items):
 def world(tmp_path, monkeypatch):
     """Synthetic data in an empty data folder, so stored market data never affects a test."""
     monkeypatch.setattr(eng.mv, "DATA_DIR", tmp_path)
+    for name in ("FIGURES_CSV", "HOLDINGS_CSV", "FOREIGN_CSV", "CHECKED_CSV"):
+        monkeypatch.setattr(cd, name, tmp_path / f"{name}.csv")
     monkeypatch.setattr(eng, "HISTORY_CSV", tmp_path / "recommendations.csv")
     monkeypatch.setattr(fa, "FUNDAMENTALS_CSV", tmp_path / "fundamentals.csv")
     monkeypatch.setattr(fa.load, "__defaults__", (tmp_path / "fundamentals.csv",))
@@ -150,7 +153,7 @@ def accounts(tmp, codes, **change):
 def test_no_buy_without_accounts(world):
     trades, dates, _ = world
     result = eng.Engine(trades, make_news((dates[0], "S00", "Notice", "x"))).rank(dates[-1])
-    assert result["top"] and all(r["signal"] == "WATCH" and r["coverage"] == 0.8 for r in result["top"])
+    assert result["top"] and all(r["signal"] == "WATCH" and r["coverage"] == 0.65 for r in result["top"])
     assert any("verified EPS" in x for x in result["top"][0]["unmet"])
 
 
@@ -163,8 +166,8 @@ def test_a_regulator_release_does_not_count_as_company_news(world, monkeypatch):
     engine = eng.Engine(trades, make_news((dates[30], "S03", "Notice", "x")))
     assert len(engine.events[engine.events["DATE"] == dates[20]]) == 1
     before, after = engine.rank(dates[25])["rows"]["S00"], engine.rank(dates[30])["rows"]["S00"]
-    assert before["scores"]["disclosure"] is None and before["scores"]["governance"] is None and before["coverage"] == 0.5
-    assert after["scores"]["disclosure"] is not None and after["coverage"] == 0.8
+    assert before["scores"]["disclosure"] is None and before["scores"]["governance"] is None and before["coverage"] == 0.4
+    assert after["scores"]["disclosure"] is not None and after["coverage"] == 0.65
 
 
 def test_a_release_on_several_companies_is_read_company_by_company(monkeypatch):

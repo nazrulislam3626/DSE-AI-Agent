@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 
 import backtesting_engine
+import company_data
 import disclosure_analyzer as da
 import infographic
 import investment_rules as rules
@@ -37,12 +38,16 @@ CSS = """<style>
 .dse .card{border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin-top:14px;break-inside:avoid}
 .dse .ch{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;font-size:19px;font-weight:800}
 .dse .ch .n{font-weight:500}.dse .ch .r{color:var(--blue)}
-.dse .bars{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:10px;margin:10px 0}
+.dse table.tight th,.dse table.tight td{padding-left:5px;padding-right:5px;font-size:13px}
+.dse .bars{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:10px 0}
 .dse .bars .t{height:6px;border-radius:3px;background:#dfe6f1;margin-top:3px}.dse .bars .t i{display:block;height:6px;border-radius:3px;background:var(--blue)}
 .dse .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:4px 18px;font-size:13.5px;margin:8px 0}
 .dse .facts span{color:var(--mut)}
 .dse td.l,.dse th.l{text-align:left;white-space:normal}
 </style>"""
+
+
+HOLDERS = (("sponsor", "Sponsor/director"), ("govt", "Government"), ("institution", "Institution"), ("foreign", "Foreign"), ("public", "Public"))
 
 
 def esc(x: Any) -> str:
@@ -96,18 +101,35 @@ def summary_html(result: dict) -> str:
     if result["passed_over"]:
         why += f" At most {rules.MAX_PER_SECTOR} per sector are listed, so {', '.join(result['passed_over'])} scored well but were passed over."
     if not any(r["signal"] == "BUY" for r in top):
-        why += " There is no BUY: a BUY needs every check to pass, including verified company accounts."
+        why += " There is no BUY: a BUY needs every check to pass, and each share below says which one is missing."
     gaps = f" {len(result['missing_sessions'])} trading days are missing from the stored prices, so multi-session figures cover more time than their names say." if result["missing_sessions"] else ""
     return mv._frame(
         f'<div class="top"><div><div class="eye">Investment candidates · DSE</div><div class="hl">Top {len(top) or "10"} <b>by risk-adjusted score</b></div></div>'
         f'<div class="meta">After the close of <b>{mv.day_label(d, True)}</b></div></div><div class="kpis">{kpis}</div>'
-        + (f'<div class="scroll"><table><thead>{head}</thead><tbody>{body}</tbody></table></div>' if top else "")
+        + (f'<div class="scroll"><table class="tight"><thead>{head}</thead><tbody>{body}</tbody></table></div>' if top else "")
         + f'<div class="bl" style="margin-top:14px"><b class="t">Reading the list</b>{esc(why + gaps)}</div><div class="ft">{esc(rules.DISCLAIMER)}</div>')
+
+
+def ownership_text(r: dict) -> str:
+    o = r["ownership"] or {}
+    if "sponsor" not in o:
+        text = "No shareholding figures are stored."
+    elif "previous" not in o:
+        text = f"As of {mv.day_label(o['as_of'], True)}. No earlier month is stored to compare."
+    else:
+        moves = [f"{name} {o[f'{k}_change']:+.2f}" for k, name in (("sponsor", "sponsors and directors"), ("institution", "institutions"), ("foreign", "foreign"), ("public", "public")) if o[f"{k}_change"]]
+        text = f"Change from {mv.day_label(o['previous'], True)} to {mv.day_label(o['as_of'], True)}, in points: " + (", ".join(moves) or "none") + "."
+        if o.get("foreign_net_mn"):
+            text += f" That is about Tk {abs(o['foreign_net_mn']) / 10:,.1f} crore of net foreign {'buying' if o['foreign_net_mn'] > 0 else 'selling'} at today's price (an estimate)."
+    if len(r["foreign"]):
+        last = r["foreign"].iloc[-1]
+        text += f" Foreign trades on {mv.day_label(last['DATE'])}: bought Tk {last['BUY_MN']:,.1f} mn, sold Tk {last['SELL_MN']:,.1f} mn."
+    return text
 
 
 def card_html(r: dict, result: dict, validation: dict, panel=None) -> str:
     """The questions an investor asks about one share, each answered from stored data."""
-    f, p = r["fundamentals"] or {}, r["plan"]
+    f, p, o = r["fundamentals"] or {}, r["plan"], r["ownership"] or {}
     bars = "".join(f'<div><div class="k">{rules.LABELS[k]}</div><b>{"no data" if s is None else f"{s:.0f}"}</b> <span class="n">× {rules.WEIGHTS[k]}%'
                    + (f" = {s * rules.WEIGHTS[k] / 100:.1f}" if s is not None else "") + f'</span><div class="t"><i style="width:{s or 0:.0f}%"></i></div></div>' for k, s in r["scores"].items())
     facts = [("Close", f"Tk {num(r['close'])} ({num(r['pct_change'], 1, '%', True)})"),
@@ -118,11 +140,13 @@ def card_html(r: dict, result: dict, validation: dict, panel=None) -> str:
              ("RSI / MACD", f"{num(r['rsi'], 0)} / {num(r['macd'])}"), ("P/E / NAV", f"{num(f.get('pe'), 1)} / {num(f.get('nav'))}" if f else "not available"),
              ("EPS / EPS growth", f"{num(f.get('eps'))} / {num(f.get('eps_growth'), 1, '%', True)}" if f else "not available"),
              ("Market value", f"Tk {num(f['market_cap_mn'] / 10, 0)} crore" if f.get("market_cap_mn") else "not available"), ("Free float", num(f.get("free_float"), 1, "%")),
+             ("Sponsor/director", f"{num(o['sponsor'], 2, '%')}" + (f" + govt {num(o['govt'], 1, '%')}" if o["govt"] else "") if "sponsor" in o else "not available"),
+             *((name, num(o.get(k), 2, "%")) for k, name in (("institution", "Institution"), ("foreign", "Foreign"), ("public", "Retail (public)"))),
              ("Sector / category", f"{mv.SECTOR_NAMES.get(r['sector'], r['sector'])} / {r['category']}"), ("Risk score", f"{r['risk']:.0f} of 100 ({r['risk_level'].lower()})")]
     news = r["events"].sort_values("DATE", ascending=False).head(3).to_dict("records")
     news_text = "; ".join(f"{e['CATEGORY']} ({mv.day_label(e['DATE'])}, {e['STAGE'].lower()})" for e in news) or "None in the stored news."
     value = ("Unknown: no company accounts are stored." if r["scores"]["fundamental"] is None else
-             f"Fundamental score {r['scores']['fundamental']:.0f} of 100, figures as of {f.get('as_of')}." + ("" if f.get("verified") else " Not verified: " + ", ".join(f.get("issues", [])) + "."))
+             f"Fundamental score {r['scores']['fundamental']:.0f} of 100, figures as of {mv.day_label(f['as_of'], True)}." + (f" P/E {f['pe']:.1f} against {f['sector_pe']:.1f} for its sector." if f.get("pe") and f.get("sector_pe") else "") + ("" if f.get("verified") else " Not verified: " + ", ".join(f.get("issues", [])) + "."))
     ranges = []
     for n in rules.HORIZONS:
         if panel is not None and (span := prediction_engine.usual_range(panel, r["code"], result["date"], n)):
@@ -131,6 +155,7 @@ def card_html(r: dict, result: dict, validation: dict, panel=None) -> str:
             f"For a portfolio of Tk {rules.EXAMPLE_PORTFOLIO_TK:,}, the size limit is {p['shares']:,} shares (Tk {p['position_tk']:,.0f})." if p else "Not enough history for a stop.")
     rows = [("Why it is here", _sentence(r["good"][:4]) or "Nothing stands out in its favour."), ("What argues against it", _sentence(r["bad"][:5]) or "No warning in the stored data."),
             ("What is behind the move", r["driver"]), ("Disclosures", news_text), ("Valuation", value),
+            ("Shareholding", ownership_text(r)),
             ("Governance", f"Risk {r['governance_risk']:.0f} of 100. " + ("Based on stored disclosures only." if result["news_days"] else "No news is stored.")),
             ("Outlook, 5 and 20 sessions", prediction_text(r["code"], validation) + (f" In the stored history, the middle 80% of moves ran from {' and '.join(ranges)}." if ranges else "")),
             ("Trade plan", plan), ("What would break the case", r["invalidation"])]
@@ -167,6 +192,8 @@ def table(result: dict, rows: list[dict] | None = None) -> pd.DataFrame:
                     "Close": r["close"], **{f"Return {n} sessions %": r[f"r{n}"] for n in (1, 3, 7, 30)}, **{f"Average volume {n}": r[f"vol{n}"] for n in (1, 3, 7, 30)},
                     "Volume against average": r["vol_ratio"], "High 30": r["high30"], "Low 30": r["low30"], "RSI-14": r["rsi"], "MACD": r["macd"], "MACD signal": r["macd_signal"],
                     "P/E": f.get("pe"), "NAV": f.get("nav"), "EPS": f.get("eps"), "EPS growth %": f.get("eps_growth"), "Market value Tk mn": f.get("market_cap_mn"), "Free float %": f.get("free_float"),
+                    **{f"{name} %": (r["ownership"] or {}).get(k) for k, name in HOLDERS}, **{f"{name} change, points": (r["ownership"] or {}).get(f"{k}_change") for k, name in HOLDERS if k != "govt"},
+                    "Shareholding as of": (r["ownership"] or {}).get("as_of"), "Estimated monthly foreign net Tk mn": (r["ownership"] or {}).get("foreign_net_mn"),
                     "Accounts as of": f.get("as_of"), "Accounts source": f.get("source"), "Stop": p.get("stop"), "Target": p.get("target"), "Reward to risk": p.get("reward_risk"),
                     "For": "; ".join(r["good"]), "Against": "; ".join(r["bad"]), "Not met": "; ".join(r["unmet"]), "Breaks the case": r["invalidation"], "Engine version": rules.ENGINE_VERSION})
     df = pd.DataFrame(out)
@@ -206,7 +233,7 @@ def to_excel(result: dict, engine) -> bytes:
 def to_pdf(result: dict, validation: dict, panel) -> bytes:
     cards = "".join(card_html(r, result, validation, panel) for r in result["top"])
     page = ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:">'
-            f"<title>DSE investment report {result['date']}</title>{mv.CSS}{CSS}<style>@page{{size:A4;margin:10mm}}body{{margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact;zoom:.72}}.card{{zoom:.84}}.bars{{grid-template-columns:repeat(7,1fr)!important}}.facts{{grid-template-columns:repeat(6,1fr)!important}}"
+            f"<title>DSE investment report {result['date']}</title>{mv.CSS}{CSS}<style>@page{{size:A4;margin:10mm}}body{{margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact;zoom:.72}}.card{{zoom:.77}}.bars{{grid-template-columns:repeat(8,1fr)!important}}.facts{{grid-template-columns:repeat(7,1fr)!important}}"
             f".dse{{border:0;overflow:visible}}</style></head><body>{summary_html(result)}<div class=\"dse\"><div class=\"in\" style=\"padding-top:0\">{cards}</div></div></body></html>")
     return infographic._browse(page, "report.pdf", "--no-pdf-header-footer")
 
@@ -276,6 +303,24 @@ def technical_charts(st, panel, code: str, date: str, lookback: int) -> None:
                 tooltip=[alt.Tooltip("Date:T", format="%d %b %Y"), "Line:N", alt.Tooltip("Value:Q", format=".3f")]).properties(height=190), width="stretch")
 
 
+def ownership_section(st, r: dict, known: str) -> None:
+    st.subheader("Shareholding")
+    held = company_data.holdings(known).get(r["code"])
+    if held is None:
+        st.info("No shareholding figures are stored for this share.")
+    else:
+        view = held.rename(columns={"AS_OF": "Month end", "SPONSOR_PCT": "Sponsor/director %", "GOVT_PCT": "Government %", "INSTITUTION_PCT": "Institution %", "FOREIGN_PCT": "Foreign %", "PUBLIC_PCT": "Public (retail) %"})
+        st.dataframe(view.drop(columns=["TRADING_CODE", "SEEN", "SOURCE_URL"]), hide_index=True, width="stretch")
+        st.caption(ownership_text(r) + f" Source: {held.iloc[0]['SOURCE_URL']}")
+    st.subheader("Foreign buying and selling by session")
+    if r["foreign"].empty:
+        st.info("Not published for each share and session. The monthly change in foreign holding above is the closest public figure. "
+                "Official session figures can be added to data/foreign_trades.csv.")
+    else:
+        view = r["foreign"].sort_values("DATE", ascending=False).head(30)
+        st.dataframe(view.rename(columns={"DATE": "Session", "BUY_MN": "Bought, Tk mn", "SELL_MN": "Sold, Tk mn", "NET_MN": "Net, Tk mn", "SOURCE_URL": "Source"}).drop(columns="TRADING_CODE"), hide_index=True, width="stretch")
+
+
 def page_deep(st, result: dict, validation: dict, panel, code: str) -> None:
     r = result["rows"].get(code)
     if r is None:
@@ -285,13 +330,18 @@ def page_deep(st, result: dict, validation: dict, panel, code: str) -> None:
     f = r["fundamentals"]
     st.subheader("Company figures")
     if not f:
-        st.info("No company accounts are stored for this share. Add them to data/fundamentals.csv with a source link.")
+        st.info("No company accounts are stored for this share. It may not be listed on CSE, or its page has not been read yet. You can add figures to data/fundamentals.csv with a source link.")
     else:
-        labels = {"eps": "EPS, Tk", "eps_growth": "EPS growth, %", "nav": "NAV, Tk", "pe": "P/E", "sector_pe": "Sector P/E, median", "pb": "Price to book", "roe": "Return on equity, %", "roa": "Return on assets, %",
+        labels = {"eps": "EPS used, Tk (the lower of the next two)", "eps_audited": "EPS, last audited year, Tk", "eps_annualised": "EPS, this year's pace, Tk", "eps_growth": "EPS growth, %", "nav": "NAV, Tk", "pe": "P/E", "sector_pe": "Sector P/E, median", "pb": "Price to book", "roe": "Return on equity, %", "roa": "Return on assets, %",
                   "dividend_yield": "Dividend yield, %", "nocfps": "Operating cash flow per share, Tk", "debt_equity": "Debt to equity", "interest_cover": "Interest cover", "npl": "Bad loans, %",
-                  "capital_ratio": "Capital ratio, %", "combined_ratio": "Combined ratio, %", "nav_discount": "Price against NAV, %", "earnings_yield_gap": "Earnings yield less Treasury bill, points"}
+                  "capital_ratio": "Capital ratio, %", "combined_ratio": "Combined ratio, %", "nav_discount": "Price against NAV, %", "earnings_yield_gap": "Earnings yield less Treasury bill, points",
+                  "market_cap_mn": "Market value, Tk mn", "free_float": "Free float, % (not held by sponsors, directors or government)"}
         st.dataframe(pd.DataFrame([(v, round(f[k], 2)) for k, v in labels.items() if f.get(k) is not None], columns=["Measure", "Value"]), hide_index=True)
+        notes = [t for t in (f"NAV is {f['nav_basis']}." if f.get("nav_basis") else "", f"EPS growth is {f['growth_basis']}." if f.get("growth_basis") else "",
+                             f"Credit rating {f['credit_rating']}." if f.get("credit_rating") else "") if t]
+        st.caption(" ".join(notes))
         st.caption(f"As of {f['as_of']}. " + ("Source: " + f["source"] if f["source"] else "No source given.") + ("" if f["verified"] else " Not verified: " + ", ".join(f["issues"]) + "."))
+    ownership_section(st, r, result["known"])
     st.subheader("Disclosures and regulatory history")
     event_table(st, r["events"], panel, result["date"])
 

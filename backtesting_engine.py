@@ -23,6 +23,7 @@ from market_features import market_regime
 SUMMARY_JSON = mv.DATA_DIR / "backtest_summary.json"
 LIMITS = [
     "Older sessions carry today's category and sector, and only companies listed today, so failed companies are missing (survivorship bias).",
+    "Company figures and shareholding were first collected on 31 December 2026, so earlier rankings leave out those two parts.",
     "News is stored only from mid-December 2026, so earlier rankings leave out the disclosure and governance scores.",
     "Dividends are not added to returns, and prices are adjusted only when DSE restates the previous close.",
     "Trades are assumed to fill at the closing price. A stock locked at its limit might not be tradable.",

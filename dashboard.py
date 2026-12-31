@@ -24,6 +24,7 @@ import market_view
 import infographic
 import investment_rules
 import market_features
+import company_data
 import disclosure_analyzer
 import fundamental_analyzer
 import stock_scoring_engine
@@ -51,7 +52,7 @@ def reload_modules(versions: tuple[int, ...]) -> None:
         importlib.reload(module)
 
 
-MODULES = (scraper, regulatory, market_view, infographic, investment_rules, market_features, disclosure_analyzer, fundamental_analyzer,
+MODULES = (scraper, regulatory, market_view, infographic, investment_rules, market_features, disclosure_analyzer, company_data, fundamental_analyzer,
            stock_scoring_engine, backtesting_engine, prediction_engine, investment_dashboard)
 reload_modules(tuple(Path(module.__file__).stat().st_mtime_ns for module in MODULES))
 
@@ -83,7 +84,7 @@ def load_news(mtime_key: float) -> pd.DataFrame:
 
 
 ENGINE_FILES = ("dse_daily_trades.csv", "dse_daily_news.csv", "dse_market_daily.csv", "dse_index_history.csv", "regulatory_updates.csv",
-                "fundamentals.csv", "recommendations.csv", "dse_trades_history.csv", "dse_news_history.csv")
+                "fundamentals.csv", "company_figures.csv", "shareholding.csv", "foreign_trades.csv", "recommendations.csv", "dse_trades_history.csv", "dse_news_history.csv")
 
 
 @st.cache_resource(show_spinner="Analysing all shares…", max_entries=2)

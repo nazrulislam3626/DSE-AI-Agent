@@ -1,10 +1,12 @@
 """
 fundamental_analyzer.py - Valuation and financial strength, from figures that name their source.
 
-DSE's daily feeds carry no EPS, NAV or free float, so company figures come from two places:
-  1. data/fundamentals.csv, which you fill from audited accounts or DSE company pages. Every row needs a
+DSE's daily feeds carry no EPS, NAV or free float, so company figures come from three places:
+  1. company_data.py, which collects them from the Chittagong Stock Exchange each day.
+  2. data/fundamentals.csv, which you can fill from audited accounts or DSE company pages. Every row needs a
      SOURCE_URL; a row without one is shown as unverified and can never support a BUY.
-  2. EPS, NAV and cash flow that companies report in DSE announcements, and the daily NAV of mutual funds,
+     Your figures win over collected ones when they are as recent or newer.
+  3. EPS, NAV and cash flow that companies report in DSE announcements, and the daily NAV of mutual funds,
      which are read automatically from the stored news.
 Anything missing stays missing. Nothing is estimated.
 
@@ -22,6 +24,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+import company_data
 import disclosure_analyzer as da
 from investment_rules import MAX_PE, RISK_FREE_PCT
 
@@ -49,6 +52,8 @@ def problems(row: dict, date: str) -> list[str]:
     out = []
     if not str(row.get("SOURCE_URL", "")).startswith("http"):
         out.append("no source link")
+    if row.get("DOUBT"):
+        out.append(row["DOUBT"])
     as_of = pd.to_datetime(row.get("AS_OF"), errors="coerce")
     if pd.isna(as_of):
         out.append("no reporting date")
@@ -97,16 +102,23 @@ def ratios(row: dict, price: float, sector: str) -> dict:
     get = lambda k: None if row.get(k) is None or row.get(k) != row.get(k) else float(row[k])  # noqa: E731
     eps, prev, nav, cash, dps = (get(k) for k in ("EPS_TTM", "EPS_PREV", "NAV", "NOCFPS", "DPS"))
     shares, free = get("SHARES_MN"), get("FREE_FLOAT_PCT")
+    before, now = (get("GROWTH_BEFORE"), get("GROWTH_NOW")) if get("GROWTH_BEFORE") is not None else (prev, eps)
+    sponsor, govt = get("SPONSOR_PCT"), get("GOVT_PCT")
+    if free is None and sponsor is not None:  # the part not held by sponsors, directors or the government
+        free = max(0.0, 100 - sponsor - (govt or 0))
     r = {"eps": eps, "eps_prev": prev, "nav": nav, "nocfps": cash,
          "pe": price / eps if eps and eps > 0 else None, "pb": price / nav if nav and nav > 0 else None,
-         "eps_growth": (eps / prev - 1) * 100 if eps is not None and prev and prev > 0 else None,
+         "eps_growth": (now / before - 1) * 100 if now is not None and before and before > 0 and now <= 4 * before else None,  # more than fourfold: the base is too small to mean anything
+
+         "growth_basis": row.get("GROWTH_BASIS"), "eps_audited": get("EPS_AUDITED"), "eps_annualised": get("EPS_ANNUALISED"),
+         "nav_basis": row.get("NAV_BASIS"), "credit_rating": row.get("CREDIT_RATING"), "shares_mn": shares,
          "roe": eps / nav * 100 if eps is not None and nav and nav > 0 else None, "roa": get("ROA_PCT"),
          "dividend_yield": dps / price * 100 if dps is not None and price else None,
          "cash_conversion": cash / eps if cash is not None and eps and eps > 0 else None,
          "earnings_yield_gap": eps / price * 100 - RISK_FREE_PCT if eps is not None and price else None,
          "debt_equity": get("DEBT_EQUITY"), "interest_cover": get("INTEREST_COVER"), "revenue_growth": get("REVENUE_GROWTH_PCT"),
          "npl": get("NPL_PCT"), "capital_ratio": get("CAPITAL_RATIO_PCT"), "combined_ratio": get("COMBINED_RATIO_PCT"),
-         "free_float": free, "sponsor": get("SPONSOR_PCT"), "market_cap_mn": shares * price if shares else None,
+         "free_float": free, "sponsor": sponsor, "market_cap_mn": shares * price if shares else None,
          "free_float_cap_mn": shares * price * free / 100 if shares and free is not None else None}
     if sector == "MutFund":
         r["nav_discount"] = (price / nav - 1) * 100 if nav and nav > 0 else None
@@ -143,6 +155,38 @@ def score(r: dict, sector: str, peers: dict | None = None) -> tuple[float | None
     return (float(np.mean(list(parts.values()))) if len(parts) >= 3 else None), parts
 
 
+def ownership(held: pd.DataFrame | None, shares_mn: float | None, price: float, sector: str, session_net_pct: float | None = None) -> dict | None:
+    """Who owns the share and which way they moved in the last month. Monthly net foreign buying is an estimate:
+    the change in the foreign holding, times the share count, at today's price."""
+    if (held is None or held.empty) and session_net_pct is None:
+        return None
+    out: dict = {"session_net_pct": session_net_pct}
+    parts = {}
+    if held is not None and len(held):
+        now = held.iloc[0]
+        out.update(as_of=now["AS_OF"], source=now["SOURCE_URL"], **{k: float(now[f"{c}_PCT"]) for k, c in (
+            ("sponsor", "SPONSOR"), ("govt", "GOVT"), ("institution", "INSTITUTION"), ("foreign", "FOREIGN"), ("public", "PUBLIC"))})
+        if len(held) > 1 and (pd.Timestamp(now["AS_OF"]) - pd.Timestamp(held.iloc[1]["AS_OF"])).days <= 100:
+            prev = held.iloc[1]
+            out["previous"] = prev["AS_OF"]
+            for k, c in (("sponsor", "SPONSOR"), ("institution", "INSTITUTION"), ("foreign", "FOREIGN"), ("public", "PUBLIC")):
+                out[f"{k}_change"] = round(float(now[f"{c}_PCT"] - prev[f"{c}_PCT"]), 2)
+            if shares_mn:
+                out["foreign_net_mn"] = out["foreign_change"] / 100 * shares_mn * price
+        if sector != "MutFund":
+            # Under 30% jointly breaks BSEC's minimum. Very high holdings leave little to trade.
+            parts["Sponsor, director and government stake"] = _band(out["sponsor"] + out["govt"], [(0, 5), (29.9, 30), (30, 50), (45, 70), (60, 75), (75, 55), (90, 35)])
+        if "previous" in out:
+            parts["Sponsor and director change"] = _band(out["sponsor_change"], [(-5, 0), (-0.5, 30), (0, 55), (0.5, 75), (2, 95)]) if sector != "MutFund" else None
+            parts["Institution change"] = _band(out["institution_change"], [(-3, 10), (0, 50), (3, 90)])
+            if out["foreign"] or out["foreign_change"]:
+                parts["Foreign holding change"] = _band(out["foreign_change"], [(-1, 5), (0, 50), (1, 95)])
+    parts["Foreign trades by session"] = _band(session_net_pct, [(-10, 5), (0, 50), (10, 95)])
+    out["parts"] = {k: v for k, v in parts.items() if v is not None}
+    out["score"] = float(np.mean(list(out["parts"].values()))) if len(out["parts"]) >= 2 else None
+    return out
+
+
 def value_trap(r: dict, governance_risk: float) -> str | None:
     cheap = (r["pe"] is not None and r["pe"] < 8) or (r["pb"] is not None and r["pb"] < 0.7)
     signs = [text for bad, text in (
@@ -151,18 +195,34 @@ def value_trap(r: dict, governance_risk: float) -> str | None:
     return "Possible value trap: it looks cheap, but " + " and ".join(signs) + "." if cheap and signs else None
 
 
-def table(events: pd.DataFrame, prices: pd.Series, sectors: pd.Series, date: str) -> dict[str, dict]:
-    """Ratios, score and data status by trading code, using only figures published by `date`."""
+def table(events: pd.DataFrame, prices: pd.Series, sectors: pd.Series, date: str, known: str | None = None) -> dict[str, dict]:
+    """Ratios, score and data status by trading code, using only figures seen by `known` (normally `date`)."""
+    known = known or date
     manual = load()
     published = manual["PUBLISHED"].where(manual["PUBLISHED"] != "", manual["AS_OF"])
-    manual = manual[published.where(published != "", "0") <= date].sort_values("AS_OF").drop_duplicates("TRADING_CODE", keep="last")
-    rows = {r["TRADING_CODE"]: r for r in manual.to_dict("records")}
+    manual = manual[published.where(published != "", "0") <= known].sort_values("AS_OF").drop_duplicates("TRADING_CODE", keep="last")
+    rows = company_data.accounts(known)
+    for code, held in company_data.holdings(known).items():
+        rows.setdefault(code, {"AS_OF": held.iloc[0]["AS_OF"], "SOURCE_URL": held.iloc[0]["SOURCE_URL"]})
+        rows[code].update({c: held.iloc[0][c] for c in ("SPONSOR_PCT", "GOVT_PCT", "INSTITUTION_PCT", "FOREIGN_PCT", "PUBLIC_PCT")})
+    for r in manual.to_dict("records"):
+        mine = {k: v for k, v in r.items() if v == v and v != ""}
+        old = rows.get(r["TRADING_CODE"], {})
+        if str(r["AS_OF"]) >= str(old.get("AS_OF", "")) or not old:
+            if "EPS_TTM" in mine:
+                old = {k: v for k, v in old.items() if not k.startswith(("GROWTH", "EPS_"))}
+            if "NAV" in mine:
+                old = {k: v for k, v in old.items() if k not in ("NAV_BASIS", "DOUBT")}
+            rows[r["TRADING_CODE"]] = {**old, **mine, "SOURCE_URL": r["SOURCE_URL"]}
+        else:
+            rows[r["TRADING_CODE"]] = {**mine, **{k: v for k, v in old.items() if v is not None}}
     for code, found in from_disclosures(events, date).items():
         old = rows.get(code)
         if old is None:
             rows[code] = found
         elif found["AS_OF"] > str(old.get("AS_OF", "")):  # a newer result replaces its own figures; share counts and the like stay
-            rows[code] = {**old, **{k: v for k, v in found.items() if v is not None}}
+            keep = {k: v for k, v in old.items() if not (found.get("EPS_TTM") is not None and k.startswith(("GROWTH", "EPS_"))) and not (found.get("NAV") is not None and k in ("NAV_BASIS", "DOUBT"))}
+            rows[code] = {**keep, **{k: v for k, v in found.items() if v is not None}}
     base = {c: ratios(r, float(prices[c]), sectors.get(c, "")) for c, r in rows.items() if c in prices.index and prices[c] == prices[c]}
     pes = pd.DataFrame({"sector": {c: sectors.get(c, "") for c in base}, "pe": {c: r["pe"] for c, r in base.items()}}, dtype=object)
     peer = {s: float(np.median(g)) for s, g in ((s, g["pe"].dropna().astype(float)) for s, g in pes.groupby("sector")) if len(g) >= 5} if len(pes) else {}

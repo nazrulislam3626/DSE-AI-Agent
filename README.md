@@ -41,11 +41,12 @@ The engine ranks shares with fixed rules in [`investment_rules.py`](investment_r
 
 | Part of the score | Weight | What it reads |
 |---|---|---|
-| Volume and price momentum | 20% | Returns and volume over 1, 3, 7 and 30 sessions, compared with DSEX |
-| Technical analysis | 15% | Moving averages, RSI, MACD, Bollinger band, 20-session high |
-| Fundamental strength | 20% | EPS, NAV, P/E, cash flow, debt; banks, insurers and funds have their own measures |
+| Volume and price momentum | 15% | Returns and volume over 1, 3, 7 and 30 sessions, compared with DSEX |
+| Technical analysis | 10% | Moving averages, RSI, MACD, Bollinger band, 20-session high |
+| Fundamental strength | 25% | P/E, price to book, return on equity, EPS growth, dividend yield; cash flow and debt when you add them |
+| Shareholding and foreign flow | 10% | Sponsor/director, institution and foreign holdings and their monthly change; foreign trades by session when you add them |
 | PSI and disclosures | 15% | Each notice sorted by type, direction, importance and stage |
-| Regulatory and governance | 15% | Audit opinions, enforcement, category cuts, late or missing accounts |
+| Regulatory and governance | 10% | Audit opinions, enforcement, category cuts, late or missing accounts |
 | Liquidity and size | 10% | Turnover, how often it trades, market value |
 | Sector and market | 5% | Sector strength and the DSEX trend |
 
@@ -59,7 +60,23 @@ A penalty for volatility, governance and thin trading gives the **risk-adjusted 
 | AVOID | Too weak, not eligible, or an unexplained price run. No new money |
 | EXIT | A stop was hit, or a severe event such as a going-concern warning or a closed factory |
 
-**Company accounts.** DSE's daily feed has no EPS, NAV or debt figures, so without them no share can reach BUY. Add them yourself from the audited accounts:
+**Company figures.** DSE's daily feed has no EPS, NAV or shareholding, and its site does not permit automated access. The Chittagong Stock Exchange (CSE) publishes these figures for about nine in ten DSE shares, so `company_data.py` reads them there:
+
+```bash
+python company_data.py --pages 400   # first time: every company, about 20 minutes
+python company_data.py               # daily: all EPS, and the 45 company pages that need it most
+```
+
+- It uses its own plain name, waits between pages, and stops if the site refuses. The results stay on your computer and are not committed to git.
+- **EPS** is the lower of the last audited year and this year's pace, so one good quarter cannot make a share look cheap.
+- **NAV** is reduced for a bonus issue declared with the same accounts. If CSE's page shows an older NAV than the latest accounts, paid-up capital plus reserves is used.
+- **Free float** is the part not held by sponsors, directors or the government.
+- **Monthly foreign flow** is an estimate: the change in the foreign holding, times the share count, at today's price.
+- **Foreign buying and selling by session** is not published for each share. `python company_data.py --foreign-template` makes `data/foreign_trades.csv`, where you can add official figures (Tk million, with a source link; use the code `MARKET` for the whole market).
+
+A figure is used only from the day it was first seen, so looking back at an older date never uses later information.
+
+For shares that are not on CSE, or to add cash flow, debt and bank ratios, fill in figures from the audited accounts:
 
 ```bash
 python fundamental_analyzer.py --template   # makes data/fundamentals.csv
@@ -78,7 +95,7 @@ python investment_dashboard.py    # PDF, Excel and CSV in dashboard_output/
 python -m pytest tests            # pip install pytest first
 ```
 
-**Result so far: no evidence that the ranking works.** On 33 sessions (15 Nov to 30 Dec 2026), the Top 10 lost 1.24% on average over 5 sessions after costs, while DSEX gained 0.36%. Only three of those holding periods do not overlap, which is far too few to judge either way. The weights come from the design brief and were not tuned to this result.
+**Result so far: no evidence that the ranking works.** On 33 sessions (15 Nov to 30 Dec 2026), the Top 10 lost 1.24% on average over 5 sessions after costs, while DSEX gained 0.36%. Only three of those holding periods do not overlap, which is far too few to judge either way. That test used version 1.0 of the weights. Version 1.1 added shareholding and raised fundamentals to 25%; the change is a judgement and was not tuned to past returns.
 
 **Forecasts.** Logistic regression, random forest and gradient boosting are tested on sessions they never saw, for 5 and 20 sessions ahead. A probability is shown only after at least 120 sessions (5 ahead) or 250 sessions (20 ahead), 12 separate test periods, an AUC of 0.53 and a calibration error of 5% or less. Until then the page says why nothing is shown.
 
@@ -108,6 +125,8 @@ dse-ai-agent/
 ├── investment_rules.py                        # weights, limits and market rules with sources
 ├── market_features.py                         # indicators, using past data only
 ├── disclosure_analyzer.py                     # sorts and scores company notices
+├── company_data.py                            # EPS, NAV and shareholding from CSE
+├── certs/                                     # a public certificate that CSE's server leaves out
 ├── fundamental_analyzer.py                    # company accounts
 ├── stock_scoring_engine.py                    # scores, signals, Top 10, history
 ├── backtesting_engine.py                      # test on past sessions

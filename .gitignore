@@ -35,6 +35,11 @@ data/*.tmp
 !data/.gitkeep
 !data/*.csv
 !data/*.md
+# Company figures come from CSE's website, so they stay on the computer that collected them
+data/company_figures.csv
+data/company_pages_checked.csv
+data/shareholding.csv
+data/foreign_trades.csv
 
 # Local run logs and generated pages
 logs/

@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 import pytz
 
+import company_data
 import disclosure_analyzer as da
 import fundamental_analyzer as fa
 import investment_rules as rules
@@ -152,7 +153,13 @@ class Engine:
             x[key] = info[col].reindex(x.index).fillna("")
         events = self.events[self.events["DATE"] <= date]
         by_code = dict(tuple(events[~events["CATEGORY"].isin(da.ROUTINE)].groupby("TRADING_CODE")))
-        funds = fa.table(events, x["close"], x["sector"], date)
+        # The latest ranking may use everything known today. A look back uses only what had been seen by that date.
+        latest = date == str(self.trades["DATE"].max())
+        known = max(date, datetime.now(pytz.timezone("Asia/Dhaka")).strftime("%Y-%m-%d")) if latest else date
+        funds = fa.table(events, x["close"], x["sector"], date, known)
+        held, foreign = company_data.holdings(known), company_data.foreign_trades(date)
+        recent = foreign[foreign["DATE"].isin([d for d in self.panel.dates if d <= date][-5:])]
+        flow = recent.groupby("TRADING_CODE")["NET_MN"].sum()
         regime = market_regime(self.index, date)
         # Days of stored company news only. A regulator's release naming one company says nothing about the others.
         news_days = self.news.loc[self.news["DATE"] <= date, "DATE"].nunique()
@@ -172,12 +179,17 @@ class Engine:
             mine = by_code.get(code, self.events.iloc[0:0])
             facts = da.score_company(mine, date)
             f = funds.get(code)
+            # Net foreign buying over up to five sessions, as a share of the turnover of the sessions that were reported.
+            days = recent.loc[recent["TRADING_CODE"] == code, "DATE"]
+            traded = float(self.panel.value[code].reindex(days).sum()) if len(days) and code in self.panel.value else 0.0
+            owners = fa.ownership(held.get(code), f.get("shares_mn") if f else None, v["close"], v["sector"], float(flow[code]) / traded * 100 if traded else None)
             tech, good, bad = technical_score(v)
             band_risk = {"Z": 40.0, "B": 8.0}.get(v["category"], 0.0)
             governance = min(100.0, facts["governance_risk"] + band_risk)
             free = _band_float(f)
             scores = {
                 "momentum": momentum.get(code), "technical": tech, "fundamental": f["score"] if f else None,
+                "ownership": owners["score"] if owners else None,
                 "disclosure": facts["disclosure"] if news_days else None, "governance": 100 - governance if news_days else None,
                 "liquidity": _mean(size.get(code), calm.get(code), free),
                 "market": _mean(regime["score"], breadth.get(v["sector"]))}
@@ -190,7 +202,7 @@ class Engine:
             risk = 0.4 * swing + 0.35 * governance + 0.25 * illiquid
             cuts = {"Volatility, governance and liquidity risk": risk * 0.15, "Missing data": (1 - have / 100) * 20}
             v.update(scores=scores, coverage=have / 100, total=total, risk=risk, governance_risk=governance, cuts=cuts,
-                     risk_adjusted=max(0.0, total - sum(cuts.values())), fundamentals=f, events=mine, good=good, bad=bad,
+                     risk_adjusted=max(0.0, total - sum(cuts.values())), fundamentals=f, ownership=owners, foreign=foreign[foreign["TRADING_CODE"] == code], events=mine, good=good, bad=bad,
                      breakers=facts["breakers"], limit=rules.price_limit(v["close"] / (1 + (v["pct_change"] or 0) / 100)) if v["close"] == v["close"] else np.nan,
                      risk_level="High" if risk >= 60 or governance >= 60 else "Medium" if risk >= 35 else "Low", plan=risk_plan(v),
                      previous=last.get(code), trap=fa.value_trap(f, governance) if f else None)
@@ -215,10 +227,10 @@ class Engine:
         for r in rows:
             for b in r["blocks"][:1]:
                 why[b.split(" (")[0]] = why.get(b.split(" (")[0], 0) + 1
-        return {"date": date, "rows": {r["code"]: r for r in rows}, "top": top, "regime": regime, "passed_over": passed_over,
+        return {"date": date, "known": known, "rows": {r["code"]: r for r in rows}, "top": top, "regime": regime, "passed_over": passed_over,
                 "listed": len(rows), "eligible": sum(not r["blocks"] for r in rows), "excluded": dict(sorted(why.items(), key=lambda kv: -kv[1])),
                 "sessions": sum(d <= date for d in self.panel.dates), "missing_sessions": [d for d in self.panel.missing if d <= date],
-                "news_days": news_days, "with_fundamentals": sum(1 for r in rows if r["scores"]["fundamental"] is not None),
+                "news_days": news_days, "foreign_market": foreign[foreign["TRADING_CODE"] == "MARKET"], "with_fundamentals": sum(1 for r in rows if r["scores"]["fundamental"] is not None),
                 "breadth": breadth, "volatility": regime.get("volatility")}
 
     def _previous(self, date: str) -> dict[str, dict]:
@@ -261,7 +273,7 @@ class Engine:
         if surprise:
             return "AVOID", [f"it rose {v['r7']:.0f}% in 7 sessions with no verified disclosure to explain it"]
         if f and f.get("pe") and f["pe"] > rules.MAX_PE:
-            return "AVOID", [f"its P/E of {f['pe']:.0f} is above the limit of {rules.MAX_PE:.0f}"]
+            return "AVOID", [f"its P/E of {f['pe']:,.0f}" + (", on the lower of its audited EPS and this year's pace," if f.get("eps_annualised") is not None and f.get("eps_audited") is not None else "") + f" is above the limit of {rules.MAX_PE:.0f}"]
         if score < rules.WATCH_SCORE:
             return "AVOID", [f"its risk-adjusted score of {score:.0f} is below {rules.WATCH_SCORE}"]
         window = v["events"][v["events"]["CATEGORY"] == "Record date and trading notice"]
@@ -304,6 +316,17 @@ class Engine:
                 f"it trades {abs(f['nav_discount']):.0f}% {'below' if f['nav_discount'] < 0 else 'above'} its NAV")
         elif f and f.get("pe"):
             (good if f["pe"] <= 15 else bad if f["pe"] > 25 else []).append(f"P/E is {f['pe']:.1f}")
+        o = v["ownership"] or {}
+        for who, text in (("sponsor", "sponsors and directors"), ("foreign", "foreign investors"), ("institution", "institutions")):
+            move = o.get(f"{who}_change")
+            if move is not None and abs(move) >= (0.1 if who == "foreign" else 0.5):
+                (good if move > 0 else bad).append(f"{text} {'raised' if move > 0 else 'cut'} their holding by {abs(move):.2f} points in the last month reported")
+        if o.get("sponsor") is not None and o["sponsor"] + o["govt"] < 30 and v["sector"] != "MutFund":
+            bad.append(f"sponsors and directors hold {o['sponsor']:.1f}%, below the 30% minimum")
+        if f and f.get("eps_growth") is not None and abs(f["eps_growth"]) >= 15:
+            (good if f["eps_growth"] > 0 else bad).append(f"EPS is {'up' if f['eps_growth'] > 0 else 'down'} {abs(f['eps_growth']):.0f}% ({f.get('growth_basis') or 'year on year'})")
+        elif f and f.get("eps") is not None and f["eps"] <= 0:
+            bad.append("it makes a loss")
         if v["trap"]:
             bad.append(v["trap"][0].lower() + v["trap"][1:-1])
         if num("rsi") and v["rsi"] < rules.RSI_OVERSOLD:
@@ -378,13 +401,17 @@ def track_record(history: pd.DataFrame, panel: Panel) -> pd.DataFrame:
 def scorecard(v: dict, result: dict) -> dict:
     """The compact, rounded view given to the AI and to the exports."""
     n = lambda x, d=2: None if x is None or x != x else round(float(x), d)  # noqa: E731
-    f, p = v["fundamentals"] or {}, v["plan"]
+    f, p, o = v["fundamentals"] or {}, v["plan"], v["ownership"] or {}
     return {
         "trading_code": v["code"], "date": result["date"], "rank": v.get("rank"), "signal": v["signal"],
         "score_out_of_100": n(v["total"], 0), "risk_adjusted_score": n(v["risk_adjusted"], 0), "data_coverage_pct": n(v["coverage"] * 100, 0),
         "risk_level": v["risk_level"], "component_scores": {rules.LABELS[k]: n(s, 0) if s is not None else "not available" for k, s in v["scores"].items()},
         "close": n(v["close"]), "returns_pct": {f"{k}_sessions": n(v[f"r{k}"], 1) for k in (1, 3, 7, 30)},
         "pe": n(f.get("pe"), 1), "nav": n(f.get("nav")), "eps": n(f.get("eps")),
+        "eps_growth_pct": n(f.get("eps_growth"), 1), "market_value_mn": n(f.get("market_cap_mn"), 0), "free_float_pct": n(f.get("free_float"), 1),
+        "shareholding_pct": {k: n(o[k]) for k in ("sponsor", "govt", "institution", "foreign", "public") if k in o}, "shareholding_as_of": o.get("as_of"),
+        "shareholding_change_points": {k: n(o[f"{k}_change"]) for k in ("sponsor", "institution", "foreign", "public") if f"{k}_change" in o},
+        "estimated_monthly_foreign_net_mn": n(o.get("foreign_net_mn"), 1),
         "supporting": v["good"][:4], "opposing": v["bad"][:4], "still_needed_for_buy": v["unmet"][:5] if v["signal"] in ("WATCH", "HOLD") else [],
         "stop": n(p.get("stop")), "target": n(p.get("target")), "what_would_break_the_case": v["invalidation"],
         "note": "Output of fixed rules. The score is not a probability of profit.",

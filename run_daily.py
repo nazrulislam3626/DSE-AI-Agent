@@ -68,6 +68,7 @@ def daily() -> int:
         # --force stores the latest finished session under its own date, so a run missed
         # while the computer was off is caught up, and holidays only refresh the last session.
         code = run(log, "scraper.py", "--force")
+        run(log, "company_data.py")  # EPS, NAV and shareholding from CSE; a failure keeps the stored figures
         run(log, "regulatory.py")  # keeps its own record of any source it could not read
         if code == 0:
             ensure_ollama(log)
