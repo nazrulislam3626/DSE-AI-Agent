@@ -17,11 +17,12 @@ DSE publishes prices and hundreds of disclosures (dividends, AGM dates, regulato
 3. **Regulatory updates** (`regulatory.py`). BSEC and DSE press releases, rules, orders, directives, draft rules, approvals, and the IPO, QIO and rights issue lists.
 4. **Investigate** (`agent.py`). Gemini or Claude receives the pre-computed JSON and can call two tools: technicals (RSI-14 with Wilder smoothing, volume ratio) and company news lookup. The system prompt requires every figure in the brief to come from the JSON or a tool output, which keeps the model from inventing numbers.
 5. **Publish** (`dashboard.py`, GitHub Actions). The brief is saved as Markdown, committed back to the repo by the daily workflow, and shown in a Streamlit dashboard with price charts and news.
-6. **Infographic** (`infographic.py`). An A4 summary of the same data, as one page or two, made every day as PDF, Word and PNG.
+6. **Rank** (`stock_scoring_engine.py`). Fixed, published rules score every share and list up to ten candidates with a signal, the evidence for and against, and a stop. See [Investment engine](#investment-engine).
+7. **Infographic** (`infographic.py`). An A4 summary of the same data, as one page or two, made every day as PDF, Word and PNG.
 
 ## Results: one-day backtest
 
-The agent does not issue buy or sell calls, so the backtest scores its own Day 1 rankings on the next day's close (picks from 25 Nov 2026, scored on 26 Nov 2026; equal weight, no costs). Details are in [`backtest/`](backtest/results_2026-11-25_to_26.md).
+This first test, made before the investment engine existed, scores the daily gainers, losers and turnover lists on the next day's close (picks from 25 Nov 2026, scored on 26 Nov 2026; equal weight, no costs). Details are in [`backtest/`](backtest/results_2026-11-25_to_26.md).
 
 | Ranking | Hit rate | Avg next-day return | vs benchmark |
 |---|---|---|---|
@@ -30,7 +31,60 @@ The agent does not issue buy or sell calls, so the backtest scores its own Day 1
 | Top 5 losers (contrarian) | 2/5 | -0.08% | -0.36 pts |
 | Benchmark: all 35 stocks, equal weight | 57% up | +0.27% | |
 
-**Caveat:** one day and five stocks per list is far too little to be statistically meaningful. Treat this as a smoke test of the pipeline, not evidence that any rule works. A multi-month backtest is the next step.
+**Caveat:** one day and five stocks per list is far too little to be statistically meaningful. Treat this as a smoke test of the pipeline, not evidence that any rule works. The engine has its own longer test, described next.
+
+## Investment engine
+
+The engine ranks shares with fixed rules in [`investment_rules.py`](investment_rules.py). The AI model does not choose the shares or set the scores; it only explains them.
+
+**Who can be listed.** At least 15 stored sessions, an average turnover of Tk 5 million a day, trades on 90% of sessions, and not in category Z or G. At most three shares per sector. If fewer than ten qualify, the list is shorter.
+
+| Part of the score | Weight | What it reads |
+|---|---|---|
+| Volume and price momentum | 20% | Returns and volume over 1, 3, 7 and 30 sessions, compared with DSEX |
+| Technical analysis | 15% | Moving averages, RSI, MACD, Bollinger band, 20-session high |
+| Fundamental strength | 20% | EPS, NAV, P/E, cash flow, debt; banks, insurers and funds have their own measures |
+| PSI and disclosures | 15% | Each notice sorted by type, direction, importance and stage |
+| Regulatory and governance | 15% | Audit opinions, enforcement, category cuts, late or missing accounts |
+| Liquidity and size | 10% | Turnover, how often it trades, market value |
+| Sector and market | 5% | Sector strength and the DSEX trend |
+
+A penalty for volatility, governance and thin trading gives the **risk-adjusted score**. Missing data lowers it and is never filled in with a guess.
+
+| Signal | Meaning |
+|---|---|
+| BUY | Score of 70 or more **and** every check passes: verified accounts, 85% of the data present, P/E of 40 or less, not overbought, no unexplained run, reward at least 1.25 times the risk after costs |
+| HOLD | Listed as BUY before, and nothing has broken the case |
+| WATCH | Scores well, but a check is not met. The page says which one |
+| AVOID | Too weak, not eligible, or an unexplained price run. No new money |
+| EXIT | A stop was hit, or a severe event such as a going-concern warning or a closed factory |
+
+**Company accounts.** DSE's daily feed has no EPS, NAV or debt figures, so without them no share can reach BUY. Add them yourself from the audited accounts:
+
+```bash
+python fundamental_analyzer.py --template   # makes data/fundamentals.csv
+python fundamental_analyzer.py --check      # lists missing or doubtful figures
+```
+
+Each row needs `SOURCE_URL`, the link to the document. Rows without it are not treated as verified.
+
+**Reports and tests.**
+
+```bash
+python stock_scoring_engine.py    # ranking; adds the day to data/recommendations.csv, never rewrites it
+python backtesting_engine.py      # past rankings against DSEX, after 0.5% cost a side (an assumption)
+python prediction_engine.py       # trains and checks the models
+python investment_dashboard.py    # PDF, Excel and CSV in dashboard_output/
+python -m pytest tests            # pip install pytest first
+```
+
+**Result so far: no evidence that the ranking works.** On 33 sessions (15 Nov to 30 Dec 2026), the Top 10 lost 1.24% on average over 5 sessions after costs, while DSEX gained 0.36%. Only three of those holding periods do not overlap, which is far too few to judge either way. The weights come from the design brief and were not tuned to this result.
+
+**Forecasts.** Logistic regression, random forest and gradient boosting are tested on sessions they never saw, for 5 and 20 sessions ahead. A probability is shown only after at least 120 sessions (5 ahead) or 250 sessions (20 ahead), 12 separate test periods, an AUC of 0.53 and a calibration error of 5% or less. Until then the page says why nothing is shown.
+
+**Known limits.** Older sessions carry today's category and sector. Companies that were delisted are missing. Dividends are not added to returns. Rules read English text, so Bangla scans are not checked for enforcement. The market rules in `investment_rules.py` carry a source and the date they were checked; check them again when BSEC or DSE changes them.
+
+**Public copies.** `STOCK_SIGNALS` turns named signals `on` or `off`. They are on by default on your own computer and off in GitHub Actions and on Streamlit Community Cloud. To turn them on there, add a repository variable (Actions) and an app secret (Streamlit) named `STOCK_SIGNALS` with the value `on`. Check first whether publishing them needs registration under the BSEC (Research Analysis) Rules, 2013.
 
 ## Project layout
 
@@ -51,6 +105,15 @@ dse-ai-agent/
 ├── free_models.py                             # Gemini and Ollama
 ├── market_view.py                             # report and dashboard pages
 ├── infographic.py                             # daily infographic: PDF, Word, PNG
+├── investment_rules.py                        # weights, limits and market rules with sources
+├── market_features.py                         # indicators, using past data only
+├── disclosure_analyzer.py                     # sorts and scores company notices
+├── fundamental_analyzer.py                    # company accounts
+├── stock_scoring_engine.py                    # scores, signals, Top 10, history
+├── backtesting_engine.py                      # test on past sessions
+├── prediction_engine.py                       # forecast models and their checks
+├── investment_dashboard.py                    # dashboard pages and PDF, Excel, CSV reports
+├── tests/                                     # python -m pytest tests
 ├── run_daily.py                               # daily run on a Windows PC
 ├── dashboard.py
 ├── requirements.txt
@@ -138,7 +201,7 @@ It covers the index, turnover, breadth, movers, sectors, company news, BSEC and 
 
 There are three ways to get it:
 
-- **Dashboard:** the **Infographic** tab shows it for the selected date. Choose 1 page or 2 pages in the **Version** list; the download buttons follow that choice.
+- **Dashboard:** the **Infographic** tab on the **Market overview** page shows it for the selected date. Choose 1 page or 2 pages in the **Version** list; the download buttons follow that choice.
 - **Windows PC:** `run_daily.py` saves the files in `dashboard_output/` after each daily run.
 - **GitHub Actions:** open a run and download `dse-infographic` under **Artifacts** (kept for 90 days). You need to be signed in to GitHub.
 

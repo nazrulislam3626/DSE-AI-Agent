@@ -9,6 +9,7 @@ Pipeline
      investigate top movers in an agentic tool-use loop:
         - get_stock_technical_history(trading_code, days=14)
         - get_corporate_news(trading_code)
+        - get_stock_scorecard(trading_code), when stock signals are switched on
   3. Save Claude's Markdown report to data/latest_brief.md and an archived copy
      data/brief_YYYY-MM-DD.md.
 
@@ -48,6 +49,7 @@ import pytz
 from dotenv import load_dotenv
 
 import free_models
+import investment_rules
 import market_view
 
 # --------------------------------------------------------------------------- #
@@ -97,6 +99,14 @@ Grounding rules (strict):
 Investigation:
 - Before writing, use get_stock_technical_history on the most important movers (at least the top 3 gainers, top 3 losers and top 3 turnover leaders; more if useful) and get_corporate_news on the same names.
 - You may call several tools in one turn.
+
+Professional judgement rules:
+- Keep three things apart: a verified fact (prices, filed disclosures), the output of the rules engine (scores and signals), and your own interpretation. Say which one a statement is.
+- One indicator is never enough for a view. Support a technical point with volume or a second indicator.
+- A disclosure is not good news just because it is price-sensitive information. Say what it does to earnings, dilution or risk.
+- Call an allegation an allegation and an investigation an investigation. Only a final order is a finding.
+- A reply to a DSE query that says there is no undisclosed information means the move is unexplained. Treat it as a caution, never as support.
+- Never state or imply a probability of profit or a price forecast. If get_stock_scorecard is available, quote its signal exactly and never upgrade it. Missing accounts mean the valuation is unknown.
 
 DSE context to apply when the data supports it:
 - Liquidity concentration: comment on the share of turnover taken by the top names.
@@ -218,6 +228,26 @@ def load_news() -> pd.DataFrame:
     return df
 
 
+SCORECARD_TOOL = {
+    "name": "get_stock_scorecard",
+    "description": (
+        "Return the rules engine's view of one DSE security: signal (BUY, HOLD, WATCH, AVOID or EXIT), score out of 100 with its "
+        "seven parts, data coverage, risk level, supporting and opposing evidence, and what would break the case. The score is "
+        "not a probability of profit."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {"trading_code": {"type": "string", "description": "DSE trading code, e.g. 'GP'."}},
+        "required": ["trading_code"],
+        "additionalProperties": False,
+    },
+}
+
+
+def active_tools() -> list[dict[str, Any]]:
+    return [*TOOLS, SCORECARD_TOOL] if investment_rules.signals_enabled() else TOOLS
+
+
 def _round(x: Any, nd: int = 2) -> Any:
     if isinstance(x, (float, np.floating)):
         return None if np.isnan(x) else round(float(x), nd)
@@ -323,6 +353,7 @@ class ToolBox:
         self.trades = trades[trades["DATE"] <= as_of]
         self.news = news[news["DATE"] <= as_of] if not news.empty else news
         self.as_of = as_of
+        self._ranking: dict[str, Any] | None = None
         self.payloads: list[str] = []  # everything the AI was shown, for check_numbers()
 
     def get_stock_technical_history(self, trading_code: str, days: int = 14) -> dict[str, Any]:
@@ -400,12 +431,27 @@ class ToolBox:
             "note": None if out else "No announcements for this code in the news database.",
         }
 
+    def ranking(self) -> dict[str, Any]:
+        """The engine's result for the analysis date, worked out once."""
+        if self._ranking is None:
+            from stock_scoring_engine import Engine
+            self._ranking = Engine(self.trades, self.news).rank(self.as_of)
+        return self._ranking
+
+    def get_stock_scorecard(self, trading_code: str) -> dict[str, Any]:
+        from stock_scoring_engine import scorecard
+        code = str(trading_code).strip().upper()
+        row = self.ranking()["rows"].get(code)
+        return scorecard(row, self.ranking()) if row else {"error": f"'{code}' is not in the data for {self.as_of}."}
+
     def dispatch(self, name: str, args: dict[str, Any]) -> tuple[str, bool]:
         try:
             if name == "get_stock_technical_history":
                 result = self.get_stock_technical_history(args.get("trading_code", ""), args.get("days", 14))
             elif name == "get_corporate_news":
                 result = self.get_corporate_news(args.get("trading_code", ""), args.get("limit", 10))
+            elif name == "get_stock_scorecard" and investment_rules.signals_enabled():
+                result = self.get_stock_scorecard(args.get("trading_code", ""))
             else:
                 return json.dumps({"error": f"Unknown tool '{name}'."}), True
             payload = json.dumps(result, default=str)
@@ -469,7 +515,7 @@ def generate_report(provider: str, summary: dict[str, Any], toolbox: ToolBox) ->
     if provider == "anthropic":
         return run_agent(summary, toolbox)
     if provider == "gemini":
-        return free_models.run_gemini(SYSTEM_PROMPT, build_user_prompt(summary), TOOLS, toolbox)
+        return free_models.run_gemini(SYSTEM_PROMPT, build_user_prompt(summary), active_tools(), toolbox)
     return free_models.run_ollama(build_short_prompt(summary, toolbox))
 
 
@@ -521,7 +567,7 @@ def run_agent(summary: dict[str, Any], toolbox: ToolBox) -> tuple[str, dict[str,
         "model": MODEL,
         "max_tokens": MAX_TOKENS,
         "system": SYSTEM_PROMPT,
-        "tools": TOOLS,
+        "tools": active_tools(),
     }
     if EFFORT in {"low", "medium", "high", "xhigh", "max"}:
         request["output_config"] = {"effort": EFFORT}
@@ -624,6 +670,25 @@ def check_numbers(report: str, sources: list[str]) -> list[str]:
     return odd
 
 
+def candidates_section(toolbox: ToolBox) -> str:
+    """The engine's list in Markdown. Fixed rules write it, so the AI cannot change a signal."""
+    if not investment_rules.signals_enabled():
+        return ""
+    try:
+        result = toolbox.ranking()
+    except Exception:  # noqa: BLE001 - the brief must still be saved
+        log.exception("The stock ranking failed; the brief is saved without it.")
+        return ""
+    if not result["top"]:
+        lines = [f"- No share qualified. {result['sessions']} sessions of prices are stored and {investment_rules.MIN_SESSIONS} are needed."]
+    else:
+        lines = [f"- **{r['rank']}. {r['code']}: {r['signal']}**, risk-adjusted score {r['risk_adjusted']:.0f} of 100. "
+                 + (r["good"][0][0].upper() + r["good"][0][1:] + "." if r["good"] else "") for r in result["top"]]
+        if not any(r["signal"] == "BUY" for r in result["top"]):
+            lines.append("- No share has a BUY signal, because at least one check is not met for each.")
+    return "\n\n## Investment candidates (rules engine)\n" + "\n".join(lines) + f"\n- {investment_rules.DISCLAIMER}\n"
+
+
 def save_brief(markdown: str, date: str, meta: dict[str, Any], trades: pd.DataFrame, news: pd.DataFrame) -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(DHAKA_TZ).strftime("%Y-%m-%d %H:%M %Z")
@@ -682,34 +747,35 @@ def main(argv: list[str] | None = None) -> int:
              summary["total_turnover_bdt_mn"], summary["breadth"]["advancers"],
              summary["breadth"]["decliners"], summary["breadth"]["unchanged"])
 
+    toolbox = ToolBox(trades, news, as_of=date)
+    extra = candidates_section(toolbox)
     provider, reason = choose_provider()
     if provider is None:
         log.error("No AI model available (%s); writing a metrics-only brief.", reason)
         gha_annotation("error", f"No AI model available ({reason}). Add a repository secret named exactly "
                        "GEMINI_API_KEY (Settings > Secrets and variables > Actions). "
                        "A metrics-only brief was saved instead.")
-        save_brief(market_view.figures_brief(facts, reason), date, {"model": "none"}, trades, news)
+        save_brief(market_view.figures_brief(facts, reason) + extra, date, {"model": "none"}, trades, news)
         return 1
     log.info("AI provider: %s", provider)
     fail_model = MODEL if provider == "anthropic" else provider
 
-    toolbox = ToolBox(trades, news, as_of=date)
     try:
         report, stats = generate_report(provider, summary, toolbox)
     except anthropic.APIConnectionError as exc:
         log.error("Could not reach the Anthropic API: %s", exc)
-        save_brief(market_view.figures_brief(facts, "API connection error"), date, {"model": MODEL}, trades, news)
+        save_brief(market_view.figures_brief(facts, "API connection error") + extra, date, {"model": MODEL}, trades, news)
         return 1
     except anthropic.APIStatusError as exc:
         log.error("Anthropic API error %s: %s", exc.status_code, exc.message)
         gha_annotation("error", f"Anthropic API error {exc.status_code}"
                        + (" - check that the ANTHROPIC_API_KEY is a valid key." if exc.status_code in (401, 403) else ""))
-        save_brief(market_view.figures_brief(facts, f"API error {exc.status_code}"), date, {"model": MODEL}, trades, news)
+        save_brief(market_view.figures_brief(facts, f"API error {exc.status_code}") + extra, date, {"model": MODEL}, trades, news)
         return 1
     except RuntimeError as exc:
         log.error("%s", exc)
         gha_annotation("error", f"AI brief failed: {exc}. A metrics-only brief was saved instead.")
-        save_brief(market_view.figures_brief(facts, str(exc)[:120]), date, {"model": fail_model}, trades, news)
+        save_brief(market_view.figures_brief(facts, str(exc)[:120]) + extra, date, {"model": fail_model}, trades, news)
         return 1
 
     sources = [json.dumps(summary, default=str), *toolbox.payloads]
@@ -724,7 +790,7 @@ def main(argv: list[str] | None = None) -> int:
     if odd:
         log.warning("Numbers not found in the data: %s", ", ".join(odd))
         report += f"\n\n## Please check\nThese figures in the AI text were not found in the data: {', '.join(odd)}."
-    save_brief(report, date, stats, trades, news)
+    save_brief(report + extra, date, stats, trades, news)
     log.info("Done: %d turns, %d tool calls, %d in / %d out tokens.", stats["turns"],
              stats["tool_calls"], stats["input_tokens"], stats["output_tokens"])
     return 0

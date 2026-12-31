@@ -24,6 +24,9 @@ jobs:
     timeout-minutes: 45
     env:
       TZ: Asia/Dhaka
+      # Named stock signals are public here. They stay off until you add a repository variable
+      # STOCK_SIGNALS with the value on (Settings > Secrets and variables > Actions > Variables).
+      STOCK_SIGNALS: ${{ vars.STOCK_SIGNALS || 'off' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -53,6 +56,13 @@ jobs:
           AI_PROVIDER: gemini
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python agent.py ${{ inputs.force && '--force' || '' }}
+
+      - name: Rank stocks and test the method
+        if: ${{ !cancelled() && steps.scrape.outcome == 'success' && vars.STOCK_SIGNALS == 'on' }}
+        run: |
+          python stock_scoring_engine.py
+          python backtesting_engine.py
+          python prediction_engine.py
 
       - name: Commit and push updated data
         if: always()
