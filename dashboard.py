@@ -7,7 +7,9 @@ Run locally:
 
 from __future__ import annotations
 
+import importlib
 import importlib.util
+import sys
 from datetime import datetime, time as dtime
 from pathlib import Path
 
@@ -16,9 +18,10 @@ import pandas as pd
 import pytz
 import streamlit as st
 
-import infographic
-import market_view
+import scraper
 import regulatory
+import market_view
+import infographic
 
 DHAKA_TZ = pytz.timezone("Asia/Dhaka")
 BASE_DIR = Path(__file__).resolve().parent
@@ -29,6 +32,19 @@ NEWS_CSV = DATA_DIR / "dse_daily_news.csv"
 NUMERIC_COLS = ["LTP", "HIGH", "LOW", "CLOSEP", "YCP", "CHANGE", "PCT_CHANGE", "TRADE", "VALUE_MN", "VOLUME"]
 
 st.set_page_config(page_title="DSE daily market", page_icon="📈", layout="wide")
+
+
+# After an update, Streamlit Cloud can run the new dashboard.py while the modules it imports are still the
+# old ones in memory. So reload them, once per change on disk, each after the modules that it imports.
+@st.cache_resource(show_spinner=False)
+def reload_modules(versions: tuple[int, ...]) -> None:
+    for module in MODULES:
+        sys.modules[module.__name__] = module  # Streamlit may have dropped it, and reload() needs it there
+        importlib.reload(module)
+
+
+MODULES = (scraper, regulatory, market_view, infographic)
+reload_modules(tuple(Path(module.__file__).stat().st_mtime_ns for module in MODULES))
 
 
 # --------------------------------------------------------------------------- #
