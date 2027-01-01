@@ -105,8 +105,8 @@ def summary_html(result: dict) -> str:
         why += " There is no BUY: a BUY needs every check to pass, and each share below says which one is missing."
     gaps = f" {len(result['missing_sessions'])} trading days are missing from the stored prices, so multi-session figures cover more time than their names say." if result["missing_sessions"] else ""
     return mv._frame(
-        f'<div class="top"><div><div class="eye">Investment candidates · DSE</div><div class="hl">Top {len(top) or "10"} <b>by risk-adjusted score</b></div></div>'
-        f'<div class="meta">After the close of <b>{mv.day_label(d, True)}</b></div></div><div class="kpis">{kpis}</div>'
+        mv._header("Investment candidates · DSE", f"Top {len(top) or 10} by risk-adjusted score", "", f"After the close of <b>{mv.day_label(d, True)}</b>"),
+        f'<div class="kpis">{kpis}</div>'
         + (f'<div class="scroll"><table class="tight"><thead>{head}</thead><tbody>{body}</tbody></table></div>' if top else "")
         + f'<div class="bl" style="margin-top:14px"><b class="t">Reading the list</b>{esc(why + gaps)}</div><div class="ft">{esc(rules.DISCLAIMER)}</div>')
 

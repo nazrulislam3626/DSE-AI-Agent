@@ -20,11 +20,12 @@ import streamlit as st
 
 import scraper
 import regulatory
-import market_view
-import infographic
 import investment_rules
 import market_features
 import company_data
+import market_period
+import market_view
+import infographic
 import disclosure_analyzer
 import fundamental_analyzer
 import stock_scoring_engine
@@ -53,7 +54,7 @@ def reload_modules(versions: tuple[int, ...]) -> None:
         importlib.reload(module)
 
 
-MODULES = (scraper, regulatory, market_view, infographic, investment_rules, market_features, disclosure_analyzer, company_data, fundamental_analyzer,
+MODULES = (scraper, regulatory, investment_rules, market_features, company_data, market_period, market_view, infographic, disclosure_analyzer, fundamental_analyzer,
            stock_scoring_engine, backtesting_engine, prediction_engine, share_infographic, investment_dashboard)
 reload_modules(tuple(Path(module.__file__).stat().st_mtime_ns for module in MODULES))
 
@@ -168,8 +169,6 @@ with st.sidebar:
 day = trades[trades["DATE"] == selected_str].copy()
 traded = day[day["TRADE"] > 0]
 
-facts = market_view.build_facts(trades.drop(columns="DATE_DT"), news, selected_str)
-
 mtimes = tuple(_mtime(DATA_DIR / name) for name in ENGINE_FILES)
 signals_on = investment_rules.signals_enabled()
 
@@ -178,20 +177,26 @@ signals_on = investment_rules.signals_enabled()
 # --------------------------------------------------------------------------- #
 if page == "Market overview":
     regime = market_features.market_regime(load_engine(mtimes).index, selected_str)
-    st.caption(f"Market trend: **{regime['name']}**. {regime['why']}."
-               + (f" DSEX volatility is {regime['volatility']:.1f}% a year." if regime.get("volatility") else ""))
-    tab1, tab_sectors, tab_info = st.tabs(["Daily commentary", "Sector flows", "Infographic"])
+    period = st.segmented_control("Period", list(market_period.PERIODS), default="daily", format_func=lambda k: market_period.PERIODS[k][0],
+                                  help="Applies to all three tabs. Each period ends on the trading date chosen on the left.") or "daily"
+    prices = trades.drop(columns="DATE_DT")
+    view = market_view.build_view(prices, news, selected_str, period)
+    st.caption(f"Market trend: **{regime['name']}**. {regime['why']}.")
+    tab1, tab_sectors, tab_info = st.tabs(["Commentary", "Sector flows", "Infographic"])
     with tab1:
-        st.html(market_view.svg_to_images(market_view.commentary_html(facts, read_brief(selected_str))))
+        st.html(market_view.svg_to_images(market_view.commentary_html(view, read_brief(selected_str))))
         export_cols = [c for c in day.columns if c != "DATE_DT"]
-        st.download_button("Download the day's prices (CSV)", data=day[export_cols].to_csv(index=False).encode("utf-8"),
-                           file_name=f"dse_trades_{selected_str}.csv", mime="text/csv")
+        c1, c2 = st.columns(2)
+        c1.download_button("Download these figures (CSV)", data=market_view.figures_csv(view).encode("utf-8-sig"),
+                           file_name=f"dse_market_{selected_str}_{period}.csv", mime="text/csv", width="stretch")
+        c2.download_button("Download the day's prices (CSV)", data=day[export_cols].to_csv(index=False).encode("utf-8"),
+                           file_name=f"dse_trades_{selected_str}.csv", mime="text/csv", width="stretch")
 
     with tab_sectors:
-        st.html(market_view.svg_to_images(market_view.sectors_html(facts)))
+        st.html(market_view.svg_to_images(market_view.sectors_html(view)))
 
     with tab_info:
-        report = infographic.build(trades.drop(columns="DATE_DT"), news, selected_str, read_brief(selected_str))
+        report = infographic.build(prices, news, selected_str, read_brief(selected_str), period)
         pages = st.selectbox("Version", list(infographic.PAGES), format_func=infographic.PAGES.get,
                              help="Applies to the preview and to the PDF, Word and PNG downloads.")
         if infographic.find_browser() is None:
@@ -201,7 +206,7 @@ if page == "Market overview":
                 missing = kind == "docx" and importlib.util.find_spec("docx") is None
                 # The file is made when the button is clicked, which takes a few seconds.
                 column.download_button(f"Download {label}", data=lambda k=kind, n=pages: infographic.MAKERS[k](report, n),
-                                       file_name=infographic.file_name(selected_str, kind, pages), mime=infographic.FORMATS[kind],
+                                       file_name=infographic.file_name(selected_str, kind, pages, period), mime=infographic.FORMATS[kind],
                                        on_click="ignore", width="stretch", disabled=missing,
                                        help="Install python-docx to use this." if missing else None)
         st.html(infographic.CSS + market_view.svg_to_images(infographic.report_html(report, pages)))
