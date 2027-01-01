@@ -195,7 +195,7 @@ def build_view(trades: pd.DataFrame, news: pd.DataFrame, date: str, period: str 
              top10_share=v["top10"], dsex_points=sorted(d for d in levels.items() if d[0] <= date))
     day = trades[trades["DATE"] == date].set_index("TRADING_CODE")
     f["bo"] = bo_accounts(date, v["from"])
-    accounts = company_data.accounts(date)
+    accounts, f["accounts_from"] = overview_accounts(date)
     f["pe"] = market_period.market_pe(accounts, day["CLOSEP"], day["SECTOR"])
     f["value_movers"] = market_period.value_movers(accounts, day["CLOSEP"], v["returns"])
     if period == "daily":
@@ -211,6 +211,16 @@ def build_view(trades: pd.DataFrame, news: pd.DataFrame, date: str, period: str 
         n = news[(news["DATE"] >= v["from"]) & (news["DATE"] <= date) & news["NEWS"].str.contains("unusual price|unusual volume", case=False)]
         f["queried"] = sorted(set(n["TRADING_CODE"]) & set(day.index))
     return f
+
+
+def overview_accounts(date: str) -> tuple[dict[str, dict], str | None]:
+    """Company figures known on the date. If too few were stored by then, those first stored in the week after, with the day, so the page can say so.
+    Only for this page: the ranking engine never uses a figure before it was known."""
+    known = company_data.accounts(date)
+    if len(known) >= 100:
+        return known, None
+    later = company_data.accounts(str((pd.Timestamp(date) + pd.Timedelta(days=7)).date()))
+    return (later, max(a["PUBLISHED"] for a in later.values())) if len(later) >= 100 else (known, None)
 
 
 def bo_accounts(date: str, start: str) -> dict[str, Any] | None:
@@ -808,7 +818,7 @@ def kpis(f: dict[str, Any]) -> dict[str, dict[str, Any]]:
         b = f["bo"]
         add("bo", "Investor (BO) accounts", f"{b['count'] / 1e5:,.2f} lakh", f"CDBL, {day_label(b['date'], True)}" + (f"; change since {day_label(b['since'], True)}" if b["since"] else ""), b["chg"])
     if f["pe"]:
-        add("pe", "Market P/E", f"{f['pe'][0]:.1f}", f"our estimate from {f['pe'][1]} companies")
+        add("pe", "Market P/E", f"{f['pe'][0]:.1f}", f"{f['pe'][1]} profitable companies, audited EPS")
     return out
 
 
@@ -910,6 +920,10 @@ def commentary_html(f: dict[str, Any], markdown: str | None) -> str:
         note = f"Text written by an AI model, {html.escape(model.group(1))}, and not reviewed. The tiles, tables and charts are calculated from DSE data."
     gap = coverage_note(f)
     bo = f' BO accounts: CDBL data, <a href="{html.escape(f["bo"]["url"])}" target="_blank" rel="noopener">source</a>.' if f["bo"] else ""
+    if f["pe"]:
+        bo += " Market P/E is our own estimate and leaves out companies that made a loss."
+    if f["accounts_from"] and (f["pe"] or f["value_movers"]):
+        bo += f" Its company figures, and those behind the shares that lifted or weighed on the market, were stored on {day_label(f['accounts_from'], True)}." if f["pe"] else f" Share counts were stored on {day_label(f['accounts_from'], True)}."
     since = f"since {day_label(v['stock_from'])}" if not v["complete"] else "on the day" if daily else span_label(f)
     return _frame(
         _header(f"{v['title']} market commentary · DSE", html.escape(p["headline"]), _rich(p["subhead"]), _meta(f)),

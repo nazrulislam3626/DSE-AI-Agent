@@ -72,14 +72,24 @@ def test_missing_history_is_reported_and_not_compared(market):
 
 def test_market_pe_and_value_movers():
     codes = [f"C{i}" for i in range(120)]
-    prices, accounts = pd.Series(10.0, codes), {c: {"EPS_TTM": 1.0, "SHARES_MN": 5.0} for c in codes}
+    prices, accounts = pd.Series(10.0, codes), {c: {"EPS_AUDITED": 1.0, "SHARES_MN": 5.0} for c in codes}
     assert mp.market_pe(accounts, prices, pd.Series("Bank", codes)) == (pytest.approx(10), 120)
     assert mp.market_pe(accounts, prices, pd.Series("MutFund", codes)) is None
+    accounts["C3"]["EPS_AUDITED"], accounts["C4"]["EPS_AUDITED"] = -500.0, None  # one huge loss must not distort the ratio
+    assert mp.market_pe(accounts, prices, pd.Series("Bank", codes)) == (pytest.approx(10), 118)
     returns = pd.Series(0.0, codes)
     returns["C1"], returns["C2"] = 25.0, -20.0
     up, down = mp.value_movers(accounts, prices, returns)
     assert up == [{"TRADING_CODE": "C1", "ADDED_MN": pytest.approx(10)}] and down == [{"TRADING_CODE": "C2", "ADDED_MN": pytest.approx(-12.5)}]
     assert mp.value_movers({}, prices, returns) is None
+
+
+def test_company_figures_stored_just_after_the_date(monkeypatch):
+    stored = {f"C{i}": {"PUBLISHED": "2026-12-31"} for i in range(120)}
+    monkeypatch.setattr(mv.company_data, "accounts", lambda date: stored if date >= "2026-12-31" else {})
+    assert mv.overview_accounts("2026-12-31") == (stored, None)
+    assert mv.overview_accounts("2026-12-30") == (stored, "2026-12-31")
+    assert mv.overview_accounts("2026-12-20") == ({}, None)
 
 
 @pytest.mark.parametrize("sessions", [1, 2, 8, 150])
