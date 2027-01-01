@@ -37,6 +37,17 @@ def wilder_rsi_table(close: pd.DataFrame, traded: pd.DataFrame, period: int = 14
     return pd.DataFrame(out, close.index, close.columns)
 
 
+def adjusted_close(close: pd.DataFrame, ycp: pd.DataFrame, traded: pd.DataFrame, follows: pd.Series) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Closes carried over days without trade and put on today's share count, and the factor used for each session.
+
+    close holds only traded sessions. follows says whether a stored session comes right after the one before it."""
+    filled = close.ffill()
+    ratio = (ycp / filled.shift(1)).where(traded & (ycp > 0))
+    ratio = ratio.where((ratio - 1).abs() > 0.005, 1.0).where(follows, 1.0).fillna(1.0)
+    later = ratio.iloc[::-1].cumprod().iloc[::-1].shift(-1).fillna(1.0)
+    return filled * later, later
+
+
 class Panel:
     def __init__(self, trades: pd.DataFrame, index: pd.Series, sessions: list[str] | None = None):
         """index: DSEX close by date. sessions: DSE's own list of trading days, used to spot missing days."""
@@ -59,15 +70,13 @@ class Panel:
 
         # Corporate actions. If DSE restates the previous close, its ratio adjusts older prices.
         filled = self.raw_close.ffill()
-        ratio = (ycp / filled.shift(1)).where(self.traded & (ycp > 0))
-        ratio = ratio.where((ratio - 1).abs() > 0.005, 1.0).where(follows, 1.0).fillna(1.0)
-        later = ratio.iloc[::-1].cumprod().iloc[::-1].shift(-1).fillna(1.0)
-        self.adjusted = (ratio != 1.0).any()
+        adjusted, later = adjusted_close(self.raw_close, ycp, self.traded, follows)
+        self.adjusted = (later != 1.0).any().any()
         # A move past the daily limit is possible only on a no-limit day, normally after a corporate declaration.
         limit = filled.shift(1).apply(lambda s: s.map(lambda p: price_limit(p) if p == p else np.nan))
         self.limit = limit
         self.beyond_limit = self.pct_change.abs() > limit + 0.6
-        self.close = c = filled * later
+        self.close = c = adjusted
         self.high = h = (get("HIGH").where(self.traded) * later).where(lambda d: d > 0).fillna(c)
         self.low = lo = (get("LOW").where(self.traded) * later).where(lambda d: d > 0).fillna(c)
         v, val = self.volume, self.value

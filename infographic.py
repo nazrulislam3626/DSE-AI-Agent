@@ -1,10 +1,11 @@
 """
-infographic.py - Daily infographic as PDF, Word and PNG, on one page or two.
+infographic.py - Market infographic for a day or a longer period, as PDF, Word and PNG, on one page or two.
 
     python infographic.py                     # latest session, both versions, all formats
     python infographic.py --date 2026-12-29 --pages 1 --formats pdf png
+    python infographic.py --period weekly     # also half_month, monthly, quarterly, half_yearly, or all
 
-It uses the same stored data and the same calculations as the dashboard (market_view.build_facts)
+It uses the same stored data and the same calculations as the dashboard (market_view.build_view)
 and needs no AI model. Files go to dashboard_output/, which is not tracked in git.
 
 Drawing uses a Chromium browser that is already on the computer: Edge on Windows, Chrome or
@@ -30,6 +31,7 @@ from typing import Any
 
 import pandas as pd
 
+import market_period
 import market_view as mv
 import regulatory
 
@@ -43,6 +45,7 @@ PAGES = {1: "1 page (summary)", 2: "2 pages (full report)"}
 PAGE_W, PAGE_H = 794, 1123  # A4 at 96 dpi
 REG_DAYS = 30
 SECTORS = 6
+FLAT, TALL = 165, 168  # height of the charts on the one-page and the two-page version
 TOP = 5  # rows in the one-page sector list
 BRIEF_ITEMS = 3  # news, updates and watch points on the one-page version
 NAVY = "#10275f"
@@ -54,6 +57,7 @@ NEWS_TOPICS = (
     ("Credit ratings", r"credit rating", 9),
     ("Queries on unusual moves", r"query|unusual", 2),
     ("Trading dates", r"record date|spot news|price limit", None),
+    ("Dividend payments made", r"disburse", 8),
     ("Dividends and results", r"dividend|\bEPS\b|earnings|financial statement|interim audit", 1),
     ("Use of IPO money", r"IPO proceeds", 8),  # a routine monthly report
     ("Auditor remarks", r"qualified opinion|emphasis of matter|going concern|auditor", 3),
@@ -72,20 +76,22 @@ def short(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:.") + "…"
 
 
-def pick_news(trades: pd.DataFrame, news: pd.DataFrame, date: str, limit: int = 6) -> dict[str, Any]:
-    """The day's main company disclosures, and how many there were on each topic."""
+def pick_news(trades: pd.DataFrame, news: pd.DataFrame, date: str, limit: int = 6, since: str | None = None) -> dict[str, Any]:
+    """The main company disclosures of the day, or of the time since a date, and how many there were on each topic."""
     out: dict[str, Any] = {"items": [], "topics": [], "total": 0}
     if news.empty:
         return out
     # Exchange-wide messages and broker notices repeat every day and are not about a listed company.
-    day = news[(news["DATE"] == date) & ~news["TRADING_CODE"].isin(["EXCH", "REGL", ""])
+    since = since or date
+    day = news[(news["DATE"] >= since) & (news["DATE"] <= date) & ~news["TRADING_CODE"].isin(["EXCH", "REGL", ""])
                & ~news["TITLE"].str.contains(r"^(?:DSE|BSEC) NEWS|Authorized Representative", case=False)]
-    before = news[news["DATE"] < date]
+    before = news[news["DATE"] < since]
     if len(before):  # some notices are sent again every session
         last = before[before["DATE"] == before["DATE"].max()]
         day = day[~day["TITLE"].isin(set(last["TITLE"]) - set(last.loc[last["TITLE"].str.contains(r"\bNAV\b"), "TITLE"]))]
-    today = trades[trades["DATE"] == date]
-    value = dict(zip(today["TRADING_CODE"], today["VALUE_MN"]))
+    if since < date:  # the same notice on several days counts once, apart from fund values, which change
+        day = day[~day.duplicated(["TRADING_CODE", "TITLE"], keep="last") | day["TITLE"].str.contains(r"\bNAV\b")]
+    value = trades[(trades["DATE"] >= since) & (trades["DATE"] <= date)].groupby("TRADING_CODE")["VALUE_MN"].sum()
     counts: dict[str, int] = {}
     ranked = []
     for row in day.to_dict("records"):
@@ -109,10 +115,10 @@ def pick_news(trades: pd.DataFrame, news: pd.DataFrame, date: str, limit: int = 
     return out
 
 
-def pick_regulatory(date: str, limit: int = 6) -> dict[str, Any]:
+def pick_regulatory(date: str, limit: int = 6, days: int = REG_DAYS) -> dict[str, Any]:
     """Recent BSEC and DSE updates: rules and summarised releases before releases with only a title."""
     updates, _, status = regulatory.load()
-    since = f"{datetime.strptime(date, '%Y-%m-%d') - timedelta(days=REG_DAYS):%Y-%m-%d}"
+    since = f"{datetime.strptime(date, '%Y-%m-%d') - timedelta(days=days):%Y-%m-%d}"
     recent = updates[(updates["DATE"] <= date) & (updates["DATE"] >= since)]
     rows = []
     for r in recent.to_dict("records"):
@@ -123,50 +129,48 @@ def pick_regulatory(date: str, limit: int = 6) -> dict[str, Any]:
                      "text": "" if bangla else short(text, 180),
                      "useful": bool(text) or r["KIND"] != "Press release"})
     best = sorted(rows, key=lambda r: (r["useful"], r["date"]), reverse=True)[:limit]
-    return {"items": sorted(best, key=lambda r: r["date"], reverse=True), "total": len(rows),
+    return {"items": sorted(best, key=lambda r: r["date"], reverse=True), "total": len(rows), "days": days,
             "failed": [name for name, s in status.items() if not s.get("ok")]}
 
 
-def build(trades: pd.DataFrame, news: pd.DataFrame, date: str, markdown: str | None) -> dict[str, Any]:
-    f = mv.build_facts(trades, news, date)
-    brief = mv.complete_brief(markdown, f)
+def build(trades: pd.DataFrame, news: pd.DataFrame, date: str, markdown: str | None, period: str = "daily") -> dict[str, Any]:
+    f = mv.build_view(trades, news, date, period)
+    brief = mv.brief_for(f, markdown)
     # As on the dashboard: updates also come out between sessions, so the latest report runs up to today.
     reg_date = max(date, regulatory.dhaka_now().strftime("%Y-%m-%d")) if date == trades["DATE"].max() else date
     model = re.search(r"· model: ([^·]+) ·", markdown or "")
     # A brief without sections A and B is not used by complete_brief(), whichever model its footer names.
-    if mv.NO_AI_MARK in (markdown or mv.NO_AI_MARK) or not {"A", "B"} & set(mv.parse_brief(markdown or "")):
+    if period != "daily" or mv.NO_AI_MARK in (markdown or mv.NO_AI_MARK) or not {"A", "B"} & set(mv.parse_brief(markdown or "")):
         credit = "Text written from the figures by fixed rules, without AI."
     else:
         credit = f"Headline, watch list and bottom line written by an AI model{', ' + model.group(1).strip() if model else ''}, and not reviewed."
     # DSE's own totals are missing if its market page could not be read; turnover is then the main board's.
     scope = ("Turnover and indices cover the whole exchange; sector and stock figures cover the main board."
              if f["off_board_mn"] > 0 else "Figures cover the main board.")
-    notes = f"Source: Dhaka Stock Exchange and BSEC. {scope} For information only, not a recommendation to buy or sell any security. {credit}"
+    gap = mv.coverage_note(f).replace(" The rest fills in as daily runs add sessions.", "")
+    gap = f"{gap} " if gap else ""
+    days = max(REG_DAYS, (datetime.strptime(date, "%Y-%m-%d") - datetime.strptime(f["v"]["from"], "%Y-%m-%d")).days + 1)
+    notes = f"Source: Dhaka Stock Exchange and BSEC. {scope} {gap}For information only, not a recommendation to buy or sell any security. {credit}"
     return {"f": f, "brief": brief, "notes": notes, "reg_date": reg_date,
-            "news": pick_news(trades, news, date), "reg": pick_regulatory(reg_date)}
+            "news": pick_news(trades, news, date, since=f["v"]["from"]), "reg": pick_regulatory(reg_date, days=days)}
 
 
-def kpis(f: dict[str, Any]) -> list[tuple[str, str, float | None, str]]:
-    """Label, value, signed change (or None) and the small text beside it."""
-    out = []
-    if f.get("dsex") is not None:
-        chg = f.get("dsex_chg")
-        out.append(("DSEX index", f"{f['dsex']:,.2f}", chg, f"{abs(chg):,.2f} ({abs(f['dsex_pct']):.2f}%)" if chg is not None else ""))
-    tc = f["turnover_chg"]
-    out.append(("Turnover", f"Tk {mv.crore(f['turnover_mn'])} cr", tc, f"{abs(tc):.1f}%" if tc is not None else ""))
-    out.append(("Trades", f"{f['trades']:,}", None, ""))
-    if f.get("ytd_pct") is not None:
-        out.append(("DSEX this year", mv.signed(f["ytd_pct"]), None, f"from {f['ytd'][0][1]:,.0f}"))
-    return out
+MAIN_KPIS = ("dsex", "turnover", "mcap", "ds30", "dses", "trades")
+MORE_KPIS = ("median", "money", "top10", "volatility", "velocity", "drawdown", "beat", "ticket")
+SHORT_LABELS = {"turnover": "Turnover, Tk cr", "mcap": "Value, lakh cr", "ds30": "DS30", "dses": "DSES (Shariah)", "money": "In rising shares", "top10": "Ten busiest", "volatility": "DSEX volatility",
+                "drawdown": "Fall from peak", "beat": "Ahead of DSEX"}
+SHORT_NOTES = {"median": "median change", "money": "share of trade", "top10": "share of trade", "volatility": "a year", "velocity": "of value, a year",
+               "drawdown": "largest, DSEX", "beat": "of shares", "ticket": "value of one"}
 
 
-def one_page_kpis(f: dict[str, Any]) -> list[tuple[str, str, float | None, str]]:
-    """The one-page KPI strip, in the shape of kpis(): each figure with its change from the session before."""
-    rows = (("DSEX", f.get("dsex"), f.get("dsex_pct"), 1, 2), ("DSES (Shariah)", f["dses"], f["dses_pct"], 1, 2),
-            ("DS30", f["ds30"], f["ds30_pct"], 1, 2), ("Turnover, Tk crore", f["turnover_mn"], f["turnover_chg"], 10, 1),
-            ("Market cap, Tk lakh cr", f["mcap"], f["mcap_pct"], 1e6, 2), ("Trades", f["trades"], f["trades_pct"], 1, 0))
-    return [(label, f"{value / unit:,.{nd}f}", chg, f"{abs(chg):.2f}%" if chg is not None else "")
-            for label, value, chg, unit, nd in rows if value is not None]
+def kpi_rows(f: dict[str, Any]) -> tuple[list[tuple], list[tuple]]:
+    """Two rows of six tiles: label, value, signed change (or None), small text, and the sign that colours the value (or None)."""
+    numbers = mv.kpis(f)
+    labels = SHORT_LABELS if f["period"] == "daily" else {**SHORT_LABELS, "turnover": "Avg turnover, cr"}
+    main = [(labels.get(k, numbers[k]["label"]), numbers[k]["value"], numbers[k]["chg"],
+             f"{abs(numbers[k]['chg']):.2f}%" if numbers[k]["chg"] is not None else "", None) for k in MAIN_KPIS if k in numbers]
+    more = [(SHORT_LABELS.get(k, numbers[k]["label"]), numbers[k]["value"], None, SHORT_NOTES[k], numbers[k]["tone"]) for k in MORE_KPIS if k in numbers]
+    return main, more[:6]
 
 
 # --------------------------------------------------------------------------- #
@@ -178,25 +182,26 @@ CSS = f"""
  font-family:Inter,'Segoe UI','Noto Sans','Noto Sans Bengali','Nirmala UI',system-ui,sans-serif;font-size:12.5px;line-height:1.4;
  display:flex;flex-direction:column}}
 .ig *{{box-sizing:border-box}}
-.ig .hd{{background:{BLUE};color:#fff;padding:20px 36px 18px}}
+.ig .hd{{background:{NAVY};color:#fff;padding:20px 36px 18px}}
 .ig .hd .r{{display:flex;justify-content:space-between;font-size:12.5px;font-weight:600}}
 .ig .hd .h{{font-size:28px;font-weight:800;line-height:1.16;letter-spacing:-.3px;margin:8px 0 5px}}
 .ig .hd .s{{font-size:14px;font-weight:500}}
-.ig .bd{{flex:1;min-height:0;padding:16px 36px 0;display:flex;flex-direction:column;gap:14px}}
+.ig .bd{{flex:1;min-height:0;padding:16px 36px 0;display:flex;flex-direction:column;gap:12px}}
 .ig .kp{{display:flex;gap:10px}}
-.ig .kp>div{{flex:1 1 0;background:#eef3fb;border-radius:8px;padding:9px 12px}}
-.ig .k{{font-size:11.5px;font-weight:600;color:#55647a}}
-.ig .v{{font-size:20px;font-weight:800;white-space:nowrap;line-height:1.3}}
+.ig .kp>div{{flex:1 1 0;min-width:0;background:#f1f5fb;border-radius:8px;padding:7px 9px}}
+.ig .kp.q>div{{background:#fff;border:1px solid #d5deec;padding:5px 8px}}.ig .kp.q .v{{font-size:16px}}
+.ig .k{{white-space:nowrap;font-size:11px;font-weight:600;color:#55647a}}
+.ig .v{{font-size:17px;letter-spacing:-.2px;font-weight:800;white-space:nowrap;line-height:1.3}}
 .ig .n{{font-size:11.5px;color:#55647a}}
 .ig .up{{color:{GREEN}}}.ig .down{{color:{RED}}}
 .ig .t{{font-size:15px;font-weight:800;margin-bottom:6px;display:flex;justify-content:space-between;align-items:baseline;gap:10px}}
 .ig .t .n{{font-weight:500}}
-.ig .br{{display:flex;gap:2px;height:24px}}
+.ig .br{{display:flex;gap:2px;height:16px}}
 .ig .br i{{display:block;min-width:3px}}.ig .br i:first-child{{border-radius:4px 0 0 4px}}.ig .br i:last-child{{border-radius:0 4px 4px 0}}
 .ig .bl{{display:flex;justify-content:space-between;font-size:12.5px;font-weight:700;margin-top:3px}}
 .ig .co{{display:flex;gap:18px}}.ig .co>div{{flex:1 1 0;min-width:0}}
-.ig .pn{{background:#f6f9fe;border-radius:8px;padding:9px 11px}}
-.ig .pt{{display:flex;justify-content:space-between;font-size:12px;font-weight:700;color:{BLUE}}}
+.ig .pn{{border:1px solid #d5deec;border-radius:8px;padding:9px 11px}}
+.ig .pt{{display:flex;justify-content:space-between;font-size:12px;font-weight:700}}
 .ig svg{{display:block;width:100%;height:auto}}
 .ig svg text{{font-family:inherit;font-size:11.5px;fill:#55647a}}.ig svg text.s{{fill:#0e1a2b;font-weight:700}}
 .ig .m{{display:grid;align-items:center;gap:7px;padding:4px 0;white-space:nowrap}}
@@ -212,20 +217,20 @@ CSS = f"""
 .ig .c2{{-webkit-line-clamp:2}}.ig .c3{{-webkit-line-clamp:3}}
 .ig .g2{{display:grid;grid-template-columns:1fr 1fr;column-gap:22px}}
 .ig ul{{margin:3px 0 0;padding-left:16px;font-size:inherit}}.ig li{{margin:2px 0}}
-.ig .bt{{background:#eef3fb;border-left:4px solid {BLUE};border-radius:0 8px 8px 0;padding:10px 14px;font-size:14px;font-weight:600}}
+.ig .bt{{background:#f1f5fb;border-left:4px solid {BLUE};border-radius:0 8px 8px 0;padding:10px 14px;font-size:14px;font-weight:600}}
 .ig .ft{{padding:10px 36px 16px;font-size:10.5px;color:#55647a;display:flex;justify-content:space-between;gap:24px}}
 .ig .ft span:last-child{{white-space:nowrap}}
 .ig.one{{font-size:12px;line-height:1.36}}
 .ig.one .hd{{padding:14px 28px 13px}}.ig.one .hd .h{{font-size:25px;margin:5px 0 3px}}.ig.one .hd .s{{font-size:13px}}
 .ig.one .bd{{padding:12px 28px 0;gap:11px}}.ig.one .co{{gap:14px}}.ig.one .kp{{gap:8px}}
-.ig.one .kp>div{{padding:7px 9px;border-top:3px solid {BLUE};border-radius:0 0 8px 8px}}
-.ig.one .k{{font-size:10.5px;white-space:nowrap}}.ig.one .v{{font-size:18px}}
-.ig.one .t{{background:{NAVY};color:#fff;border-radius:4px;padding:3px 9px;font-size:12.5px;font-weight:700;margin-bottom:4px}}
-.ig.one .t .n{{color:#d3def5;font-size:10.5px}}
+.ig.one .kp>div{{padding:6px 9px}}.ig.one .kp.q{{margin-top:-4px}}.ig.one .kp.q>div{{padding:4px 9px}}.ig.one .kp.q .v{{font-size:14.5px}}
+.ig.one .k{{font-size:10.5px;white-space:nowrap}}.ig.one .v{{font-size:16px}}
+.ig.one .t{{border-bottom:1.5px solid {NAVY};padding:0 0 3px;font-size:13px;margin-bottom:4px}}
+.ig.one .t .n{{font-size:10.5px}}
 .ig.one .bd>*{{flex-shrink:0}}
 .ig.one .bd>.ch{{flex-shrink:1;min-height:0}}.ig.one .ch>div{{display:flex;flex-direction:column;min-height:0}}
 .ig.one .ch svg,.ig.one .ch img{{min-height:0;object-fit:contain}}
-.ig.one .bh{{display:grid;grid-template-columns:138px 1fr;gap:14px}}.ig.one .bh .t{{margin:0;height:24px;align-items:center}}
+.ig.one .bh{{display:grid;grid-template-columns:178px 1fr;gap:14px}}.ig.one .br{{height:14px;margin-top:4px}}.ig.one .bh .t{{margin:0;height:24px;align-items:center;border:0;padding:0}}
 .ig.one .m{{padding:3px 0}}.ig.one .it{{padding:4px 0}}
 .ig.one .lh{{font-weight:700;color:{BLUE}}}.ig.one .lh.c{{color:{RED};margin-top:4px}}.ig.one ul{{margin:0}}.ig.one li{{margin:1px 0}}
 .ig.one .bt{{padding:8px 12px;font-size:13px}}.ig.one .ft{{padding:8px 28px 12px;font-size:9.5px}}
@@ -235,6 +240,34 @@ CSS = f"""
 
 def _cls(v: float) -> str:
     return "up" if v > 0 else "down" if v < 0 else ""
+
+
+def tiles_html(f: dict[str, Any]) -> str:
+    out = ""
+    for row, kind in zip(kpi_rows(f), ("kp", "kp q")):
+        cells = ""
+        for label, value, chg, note, tone in row:
+            mark = f'<span class="{_cls(chg)}"><b>{"▲" if chg > 0 else "▼" if chg < 0 else "■"} {note}</b></span>' if chg is not None else note
+            cells += f'<div><div class="k">{label}</div><div class="v {_cls(tone or 0)}">{value}</div><div class="n">{mark or "&nbsp;"}</div></div>'
+        out += f'<div class="{kind}">{cells}</div>'
+    return out
+
+
+def performance_html(f: dict[str, Any]) -> str:
+    """The change of each index over every period, as a small table."""
+    keys = list(f["periods"])
+    cols = f"110px repeat({len(keys)},1fr)"
+    out = f'<div class="m h" style="grid-template-columns:{cols}"><span></span>' + "".join(
+        f'<span{" style=color:#0e1a2b;font-weight:800" if k == f["period"] else ""}>{market_period.PERIODS[k][0]}</span>' for k in keys) + "</div>"
+    for name, values in mv.performance_rows(f)[:3]:
+        out += f'<div class="m" style="grid-template-columns:{cols}"><b>{name}</b>' + "".join(
+            f'<span class="{_cls(x or 0)}">{f"<b>{mv.signed(x)}</b>" if x is not None and k == f["period"] else mv.signed(x) if x is not None else "–"}</span>'
+            for k, x in zip(keys, values)) + "</div>"
+    return out
+
+
+def per_session(f: dict[str, Any]) -> str:
+    return "Tk crore" if f["period"] == "daily" else "Tk crore a session"
 
 
 def breadth_html(f: dict[str, Any]) -> str:
@@ -278,25 +311,13 @@ def sectors_html(f: dict[str, Any], count: int = SECTORS) -> str:
     cols = "150px 1fr 48px 62px 70px" + (" 76px" if prev else "")
     out = (f'<div class="m h" style="grid-template-columns:{cols}"><span style="text-align:left">Sector</span>'
            '<span style="text-align:left">Share of trade</span><span></span><span>Tk crore</span><span>Avg move</span>'
-           + (f"<span>vs {mv.day_label(f['prev_date'])}</span>" if prev else "") + "</div>")
+           + (f"<span>{'vs ' + mv.day_label(f['prev_date']) if f['period'] == 'daily' else 'vs before'}</span>" if prev else "") + "</div>")
     for s in rows:
         cells = [f'<span><b>{s["share"]:.1f}%</b></span>', f'<span>{mv.crore(s["value"])}</span>',
                  f'<span class="{_cls(s["move"])}">{mv.signed(s["move"], 2)}</span>']
         if prev:
             cells.append(f'<span class="{_cls(s["chg_mn"])}">{mv.signed(s["chg_mn"] / 10, 1, "")} cr</span>')
         out += _row(cols, s["name"], s["share"] / rows[0]["share"] * 100, BLUE, *cells)
-    return out
-
-
-def chart_panels(f: dict[str, Any]) -> list[tuple[str, str, str]]:
-    """Title, side note and SVG of each history chart that has enough data."""
-    out = []
-    if len(f.get("ytd") or []) > 5:
-        out.append((f"DSEX, {f['date'][:4]} to date", "", mv.line_svg(f["ytd"])))
-    turnover = [(d, v / 10) for d, v in f["turnover_series"]][-40:]
-    if len(turnover) > 2:
-        avg = sum(v for _, v in turnover) / len(turnover)
-        out.append(("Turnover, Tk crore", f"dashed: {len(turnover)}-session average, {avg:,.0f}", mv.bars_svg(turnover)))
     return out
 
 
@@ -309,48 +330,42 @@ def report_html(c: dict[str, Any], pages: int = 2) -> str:
 
 
 def _session(f: dict[str, Any]) -> str:
-    return f"{datetime.strptime(f['date'], '%Y-%m-%d'):%A}, {mv.day_label(f['date'], True)}"
+    return mv.span_label(f)
 
 
 def _mover_limit(f: dict[str, Any]) -> float:
     return max((abs(r["PCT_CHANGE"]) for r in f["gainers"] + f["losers"]), default=0) or 1
 
 
-def _ytd_note(f: dict[str, Any]) -> str:
-    return f"{mv.signed(f['ytd_pct'])} this year" if f.get("ytd_pct") is not None else ""
-
-
 def one_page_html(c: dict[str, Any]) -> str:
     """Laid out like a one-page stock report: KPI strip, charts, ranked lists, then news and what to watch."""
     f, p, news, reg = c["f"], c["brief"], c["news"], c["reg"]
+    word = f["v"]["title"].lower()
     # Every text here is cut to a set number of lines, and the charts give up height when the texts are long.
-    tiles = ""
-    for label, value, chg, note in one_page_kpis(f):
-        mark = f'<span class="{_cls(chg)}"><b>{"▲" if chg > 0 else "▼" if chg < 0 else "■"} {note}</b></span>' if chg is not None else "&nbsp;"
-        tiles += f'<div><div class="k">{label}</div><div class="v">{value}</div><div class="n">{mark}</div></div>'
-    panels = "".join(f'<div>{_title(t, n or _ytd_note(f))}{svg}</div>' for t, n, svg in chart_panels(f))
+    panels = "".join(f'<div>{_title(t, n)}{svg}</div>' for t, n, svg in mv.chart_panels(f, FLAT))
     limit = _mover_limit(f)
+    since = f"since {mv.day_label(f['v']['stock_from'])}" if not f["v"]["complete"] else ""
     items = "".join(f'<div class="it"><b class="c1">{html.escape(i["code"])}: {html.escape(i["title"])}</b>'
                     f'<div class="c2">{html.escape(i["text"])}</div></div>'
-                    for i in news["items"][:BRIEF_ITEMS]) or '<div class="n">No company disclosures stored for this session.</div>'
+                    for i in news["items"][:BRIEF_ITEMS]) or '<div class="n">No company disclosures stored for this time.</div>'
     updates = "".join(f'<div class="it"><a class="c2" href="{html.escape(r["url"])}">{html.escape(r["title"])}</a>'
                       f'<div class="n c1">{mv.day_label(r["date"])} · {html.escape(r["source"])}</div></div>'
-                      for r in reg["items"][:BRIEF_ITEMS]) or f'<div class="n">No updates stored for the last {REG_DAYS} days.</div>'
+                      for r in reg["items"][:BRIEF_ITEMS]) or f'<div class="n">No updates stored for the last {reg["days"]} days.</div>'
     watch = "".join(
         f'<div class="lh {cls}">{title}</div><ul>'
         + "".join(f'<li><div class="{clamp}">{mv._rich(short(i, 110))}</div></li>' for i in p[key][:BRIEF_ITEMS]) + "</ul>"
         for title, key, cls, clamp in (("Watch", "watch", "", "c1"), ("Be cautious", "caution", "c", "c2")) if p.get(key))
     news_note = f"{min(len(news['items']), BRIEF_ITEMS)} of {news['total']} disclosures" if news["items"] else ""
-    reg_note = f"{min(len(reg['items']), BRIEF_ITEMS)} of {reg['total']} in {REG_DAYS} days" if reg["items"] else ""
+    reg_note = f"{min(len(reg['items']), BRIEF_ITEMS)} of {reg['total']} in {reg['days']} days" if reg["items"] else ""
     return (
-        f'<div class="ig one"><div class="hd"><div class="r"><span>DSE daily market overview</span><span>{_session(f)}</span></div>'
+        f'<div class="ig one"><div class="hd"><div class="r"><span>DSE {word} market overview</span><span>{_session(f)}</span></div>'
         f'<div class="h c2">{html.escape(short(p["headline"], 95))}</div><div class="s c2">{html.escape(short(p["subhead"], 170))}</div></div>'
-        f'<div class="bd"><div class="kp">{tiles}</div>'
+        f'<div class="bd">{tiles_html(f)}'
         + (f'<div class="co ch">{panels}</div>' if panels else "")
-        + f'<div class="bh">{_title("Market breadth")}<div>{breadth_html(f)}</div></div>'
-        f'<div class="co"><div>{_title("Top 5 gainers")}{movers_html(f["gainers"], limit, False)}</div>'
-        f'<div>{_title("5 weakest")}{movers_html(f["losers"], limit, True)}</div>'
-        f'<div>{_title("5 most traded", "Tk crore")}{active_html(f["active"])}</div></div>'
+        + f'<div class="bh">{_title("Market breadth", since)}<div>{breadth_html(f)}</div></div>'
+        f'<div class="co"><div>{_title("Top 5 gainers", since)}{movers_html(f["gainers"], limit, False)}</div>'
+        f'<div>{_title("5 weakest", since)}{movers_html(f["losers"], limit, True)}</div>'
+        f'<div>{_title("5 most traded", per_session(f))}{active_html(f["active"])}</div></div>'
         f'<div class="co"><div>{_title(f"Top {TOP} sectors", "share of main-board trade")}{sectors_brief_html(f)}</div>'
         f'<div>{_title("What to watch")}{watch}</div></div>'
         f'<div class="co"><div>{_title("Company news", news_note)}{items}</div>'
@@ -361,26 +376,23 @@ def one_page_html(c: dict[str, Any]) -> str:
 
 def two_page_html(c: dict[str, Any]) -> str:
     f, p, news, reg = c["f"], c["brief"], c["news"], c["reg"]
+    word = f["v"]["title"].lower()
     session = _session(f)
     footer = lambda text, n: f'<div class="ft"><span>{text}</span><span>Page {n} of 2</span></div>'  # noqa: E731
 
-    tiles = ""
-    for label, value, chg, note in kpis(f):
-        mark = f'<span class="{_cls(chg)}"><b>{"▲" if chg > 0 else "▼" if chg < 0 else "■"} {note}</b></span>' if chg is not None else note
-        colour = ("up" if value.startswith("+") else "down") if label == "DSEX this year" else ""
-        tiles += f'<div><div class="k">{label}</div><div class="v {colour}">{value}</div><div class="n">{mark or "&nbsp;"}</div></div>'
     panels = "".join(f'<div class="pn"><div class="pt"><span>{t}</span><span class="n">{n}</span></div>{svg}</div>'
-                     for t, n, svg in chart_panels(f))
+                     for t, n, svg in mv.chart_panels(f, TALL))
     limit = _mover_limit(f)
+    since = f"since {mv.day_label(f['v']['stock_from'])}" if not f["v"]["complete"] else ""
     one = (
-        f'<div class="ig"><div class="hd"><div class="r"><span>DSE daily infographic</span><span>{session}</span></div>'
+        f'<div class="ig"><div class="hd"><div class="r"><span>DSE {word} infographic</span><span>{session}</span></div>'
         f'<div class="h">{html.escape(short(p["headline"], 95))}</div><div class="s">{html.escape(short(p["subhead"], 170))}</div></div>'
-        f'<div class="bd"><div class="kp">{tiles}</div>'
-        f'<div>{_title("Market breadth", "securities traded, by price change")}{breadth_html(f)}</div>'
+        f'<div class="bd">{tiles_html(f)}'
+        f'<div>{_title("Market breadth", f"securities traded, by price change {since}")}{breadth_html(f)}</div>'
         + (f'<div>{_title("The longer view")}<div class="co">{panels}</div></div>' if panels else "")
-        + f'<div class="co"><div>{_title("Top gainers")}{movers_html(f["gainers"], limit, False)}</div>'
-        f'<div>{_title("Weakest")}{movers_html(f["losers"], limit, True)}</div>'
-        f'<div>{_title("Most traded", "Tk crore")}{active_html(f["active"])}</div></div>'
+        + f'<div class="co"><div>{_title("Top gainers", since)}{movers_html(f["gainers"], limit, False)}</div>'
+        f'<div>{_title("Weakest", since)}{movers_html(f["losers"], limit, True)}</div>'
+        f'<div>{_title("Most traded", per_session(f))}{active_html(f["active"])}</div></div>'
         f'<div>{_title("Where trade went", f"top {SECTORS} sectors on the main board; average move is weighted by trade value")}{sectors_html(f)}</div>'
         f'<div class="bt"><span style="color:{BLUE}">Bottom line</span>&ensp;{mv._rich(short(p["bottom"], 260))}</div></div>'
         + footer(html.escape(c["notes"]), 1) + "</div>")
@@ -388,24 +400,25 @@ def two_page_html(c: dict[str, Any]) -> str:
     # Every text here is cut to a set number of lines, so the page always fits.
     items = "".join(f'<div class="it"><b class="c1">{html.escape(i["code"])}: {html.escape(i["title"])}</b>'
                     f'<div class="c3">{html.escape(i["text"])}</div></div>'
-                    for i in news["items"]) or '<div class="n">No company disclosures stored for this session.</div>'
+                    for i in news["items"]) or '<div class="n">No company disclosures stored for this time.</div>'
     top = max((n for _, n in news["topics"]), default=1)
     topics = "".join(_row("164px 1fr 24px", t, n / top * 100, "#9db7ec", f"<span><b>{n}</b></span>") for t, n in news["topics"])
     news_note = f"{news['total']} disclosures"
-    reg_note = f"{len(reg['items'])} of {reg['total']} in the {REG_DAYS} days to {mv.day_label(c['reg_date'])}" if reg["items"] else ""
+    reg_note = f"{len(reg['items'])} of {reg['total']} in the {reg['days']} days to {mv.day_label(c['reg_date'])}" if reg["items"] else ""
     updates = "".join(
         f'<div class="it rg"><b>{mv.day_label(r["date"])}</b><div><a class="c2" href="{html.escape(r["url"])}">{html.escape(r["title"])}</a>'
         + (f'<div class="c1">{html.escape(r["text"])}</div>' if r["text"] else "") + f'</div><div class="n">{html.escape(r["source"])}</div></div>'
-        for r in reg["items"]) or f'<div class="n">No updates stored for the last {REG_DAYS} days.</div>'
+        for r in reg["items"]) or f'<div class="n">No updates stored for the last {reg["days"]} days.</div>'
     lists = lambda key: "".join(f'<li><div class="c2">{mv._rich(short(i, 110))}</div></li>' for i in p.get(key, [])[:4])  # noqa: E731
     watch = "".join(f'<div class="pn">{_title(title)}<ul>{lists(key)}</ul></div>'
                     for title, key in (("Watch", "watch"), ("Be cautious", "caution")) if p.get(key))
     stale = f' Could not be read in the last run: {", ".join(reg["failed"][:4])}.' if reg["failed"] else ""
     two = (
-        f'<div class="ig"><div class="hd" style="padding:12px 36px"><div class="r"><span>DSE daily infographic: news, regulation and what to watch</span><span>{session}</span></div></div>'
+        f'<div class="ig"><div class="hd" style="padding:12px 36px"><div class="r"><span>DSE {word} infographic: news, regulation and what to watch</span><span>{session}</span></div></div>'
         f'<div class="bd"><div>{_title("Company news", news_note)}<div class="g2">{topics}</div><div class="g2" style="margin-top:4px">{items}</div></div>'
         f'<div>{_title("Regulatory updates", reg_note)}{updates}</div>'
-        f'<div class="co">{watch}</div></div>'
+        f'<div class="co">{watch}</div>'
+        f'<div>{_title("Performance by period", "a dash means too few sessions are stored")}{performance_html(f)}</div></div>'
         + footer(html.escape(f"English summaries of regulatory documents are not official; the linked document is.{stale}"), 2) + "</div>")
     return one + two
 
@@ -491,7 +504,8 @@ def _chart_pictures(c: dict[str, Any], pages: int) -> dict[str, bytes]:
     """The charts for Word, drawn on one sheet and cut apart."""
     f = c["f"]
     parts = [("breadth", 700, 52, breadth_html(f))]
-    parts += [(title, 470, 214, svg) for title, _, svg in chart_panels(f)]
+    tall = FLAT if pages == 1 else TALL
+    parts += [(title, 470, tall + 4, svg) for title, _, svg in mv.chart_panels(f, tall)]
     parts.append(("sectors", 700, 26 + 27 * SECTORS, sectors_html(f)) if pages == 2
                  else ("sectors", 362, 22 + 25 * TOP, sectors_brief_html(f)))
     top, boxes, body = 0, [], ""
@@ -513,6 +527,7 @@ def to_docx(c: dict[str, Any], pages: int = 2) -> bytes:
     from docx.shared import Cm, Pt, RGBColor
 
     f, p, news, reg = c["f"], c["brief"], c["news"], c["reg"]
+    word = f["v"]["title"].lower()
     pictures = _chart_pictures(c, pages)
     one = pages == 1
     ink, muted = "0e1a2b", "55647a"
@@ -620,7 +635,7 @@ def to_docx(c: dict[str, Any], pages: int = 2) -> bytes:
             write(par, f"  {note}", muted, size=8)
 
     def movers() -> None:
-        rows = [[(h, muted) for h in ("Top gainers", "Change", "Weakest", "Change", "Most traded", "Tk crore")]]
+        rows = [[(h, muted) for h in ("Top gainers", "Change", "Weakest", "Change", "Most traded", per_session(f))]]
         for i in range(max(len(f["gainers"]), len(f["losers"]), len(f["active"]))):
             row = []
             for group, key in ((f["gainers"], "PCT_CHANGE"), (f["losers"], "PCT_CHANGE"), (f["active"], "VALUE_MN")):
@@ -634,7 +649,7 @@ def to_docx(c: dict[str, Any], pages: int = 2) -> bytes:
 
     def finish(notes: str) -> bytes:
         write(doc.add_paragraph(), notes, muted, size=6.5 if one else 8)
-        doc.core_properties.title = f"DSE daily infographic {f['date']}"
+        doc.core_properties.title = f"DSE {word} infographic {f['date']}"
         doc.core_properties.author = "DSE AI Agent"
         out = io.BytesIO()
         doc.save(out)
@@ -648,8 +663,8 @@ def to_docx(c: dict[str, Any], pages: int = 2) -> bytes:
     align(band)
     cell = band.cell(0, 0)
     cell.width = Cm(width)
-    shade(cell, BLUE)
-    write(cell.paragraphs[0], f"DSE daily {'market overview' if one else 'infographic'}  ·  {session}", "#ffffff", bold=True)
+    shade(cell, NAVY)
+    write(cell.paragraphs[0], f"DSE {word} {'market overview' if one else 'infographic'}  ·  {session}", "#ffffff", bold=True)
     headline = p["headline"].replace("**", "")
     cell.add_paragraph(short(headline, 95) if one else headline, style="Title")
     write(cell.add_paragraph(), short(p["subhead"], 170) if one else p["subhead"], "#ffffff", size=9.5 if one else 11.5)
@@ -658,26 +673,27 @@ def to_docx(c: dict[str, Any], pages: int = 2) -> bytes:
     if one:  # the paragraph only keeps the two tables apart
         gap.paragraph_format.line_spacing = Pt(5)
 
-    tiles = one_page_kpis(f) if one else kpis(f)
-    table = doc.add_table(rows=1, cols=len(tiles))
+    rows = kpi_rows(f)
+    table = doc.add_table(rows=len(rows), cols=max(len(r) for r in rows))
     align(table)
-    for cell, (label, value, chg, note) in zip(table.rows[0].cells, tiles):
-        shade(cell, "#eef3fb")
-        write(cell.paragraphs[0], label, muted, bold=True, size=7.5 if one else 9)
-        colour = tone(f["ytd_pct"]) if label == "DSEX this year" else ink
-        write(cell.add_paragraph(), value, colour, bold=True, size=13 if one else 16)
-        mark = "" if chg is None else "▲ " if chg > 0 else "▼ " if chg < 0 else "■ "
-        write(cell.add_paragraph(), mark + note, muted if chg is None else tone(chg), bold=chg is not None, size=9)
+    for r, row in enumerate(rows):
+        for cell, (label, value, chg, note, sign) in zip(table.rows[r].cells, row):
+            if r == 0:
+                shade(cell, "#f1f5fb")
+            write(cell.paragraphs[0], label, muted, bold=True, size=7.5)
+            write(cell.add_paragraph(), value, tone(sign or 0), bold=True, size=12 if r == 0 else 11)
+            mark = "" if chg is None else "▲ " if chg > 0 else "▼ " if chg < 0 else "■ "
+            write(cell.add_paragraph(), mark + note, muted if chg is None else tone(chg), bold=chg is not None, size=8)
 
     doc.add_heading("Market breadth", 1)
     picture(doc.add_paragraph(), "breadth", width, f"{f['adv']} securities rose, {f['unch']} were unchanged and {f['dec']} fell")
-    panels = chart_panels(f)
+    panels = mv.chart_panels(f)
     if panels:
         table = doc.add_table(rows=1, cols=len(panels))
         align(table)
         for cell, (title, note, _) in zip(table.rows[0].cells, panels):
             write(cell.paragraphs[0], title, BLUE, bold=True)
-            if note := note or (_ytd_note(f) if one else ""):
+            if note:
                 write(cell.paragraphs[0], f"  {note}", muted, size=8)
             picture(cell.add_paragraph(), title, width / 2 - 0.5, f"Chart: {title}")
 
@@ -700,14 +716,14 @@ def to_docx(c: dict[str, Any], pages: int = 2) -> bytes:
         for item in news["items"][:BRIEF_ITEMS]:
             write(write(left.add_paragraph(), f"{item['code']}: {short(item['title'], 50)}  ", bold=True), short(item["text"], 110))
         if not news["items"]:
-            write(left.add_paragraph(), "No company disclosures stored for this session.", muted)
-        head(right, "Regulatory updates", f"{reg['total']} in {REG_DAYS} days")
+            write(left.add_paragraph(), "No company disclosures stored for this time.", muted)
+        head(right, "Regulatory updates", f"{reg['total']} in {reg['days']} days")
         for r in reg["items"][:BRIEF_ITEMS]:
             par = write(right.add_paragraph(), f"{mv.day_label(r['date'])}  ", muted, bold=True)
             link(par, short(r["title"], 120), r["url"])
             write(par, f" ({r['source']})", muted)
         if not reg["items"]:
-            write(right.add_paragraph(), f"No updates stored for the last {REG_DAYS} days.", muted)
+            write(right.add_paragraph(), f"No updates stored for the last {reg['days']} days.", muted)
         par = doc.add_paragraph()
         par.paragraph_format.space_before = Pt(5)
         write(write(par, "Bottom line  ", BLUE, bold=True, size=10), short(p["bottom"], 200), bold=True, size=10)
@@ -734,7 +750,7 @@ def to_docx(c: dict[str, Any], pages: int = 2) -> bytes:
         link(par, r["title"], r["url"])
         write(par, (f" {r['text']}" if r["text"] else "") + f" ({r['source']})", muted)
     if not reg["items"]:
-        write(doc.add_paragraph(), f"No updates stored for the last {REG_DAYS} days.", muted)
+        write(doc.add_paragraph(), f"No updates stored for the last {reg['days']} days.", muted)
 
     doc.add_heading("What to watch", 1)
     for title, key in (("Watch", "watch"), ("Be cautious", "caution")):
@@ -751,12 +767,8 @@ def to_docx(c: dict[str, Any], pages: int = 2) -> bytes:
 MAKERS = {"pdf": to_pdf, "docx": to_docx, "png": to_png}
 
 
-def file_name(date: str, kind: str, pages: int = 2) -> str:
-    return f"dse_infographic_{date}{'_1page' if pages == 1 else ''}.{kind}"
-
-
-def make(kind: str, trades: pd.DataFrame, news: pd.DataFrame, date: str, markdown: str | None, pages: int = 2) -> bytes:
-    return MAKERS[kind](build(trades, news, date, markdown), pages)
+def file_name(date: str, kind: str, pages: int = 2, period: str = "daily") -> str:
+    return f"dse_infographic_{date}{'' if period == 'daily' else f'_{period}'}{'_1page' if pages == 1 else ''}.{kind}"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -765,6 +777,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--formats", nargs="+", choices=list(FORMATS), default=list(FORMATS))
     parser.add_argument("--pages", nargs="+", type=int, choices=list(PAGES), default=list(PAGES),
                         help="1 for the one-page summary, 2 for the two-page report. Default: both.")
+    parser.add_argument("--period", nargs="+", choices=[*market_period.PERIODS, "all"], default=["daily"], help="Default: daily.")
     args = parser.parse_args(argv)
     import agent  # the same loaders the brief uses; it sets up logging, so ours comes after
 
@@ -780,13 +793,15 @@ def main(argv: list[str] | None = None) -> int:
         log.error("Date %s is not in the stored data.", date)
         return 1
     brief = mv.DATA_DIR / f"brief_{date}.md"
-    content = build(trades, agent.load_news(), date, brief.read_text(encoding="utf-8") if brief.exists() else None)
+    news, markdown = agent.load_news(), brief.read_text(encoding="utf-8") if brief.exists() else None
+    wanted = list(market_period.PERIODS) if "all" in args.period else args.period
+    contents = {period: build(trades, news, date, markdown, period) for period in wanted}
     mv.PAGE_DIR.mkdir(exist_ok=True)
     failed = 0
-    for pages, kind in ((n, k) for n in args.pages for k in args.formats):
+    for period, pages, kind in ((p, n, k) for p in wanted for n in args.pages for k in args.formats):
         try:
-            path = mv.PAGE_DIR / file_name(date, kind, pages)
-            path.write_bytes(MAKERS[kind](content, pages))
+            path = mv.PAGE_DIR / file_name(date, kind, pages, period)
+            path.write_bytes(MAKERS[kind](contents[period], pages))
             log.info("Saved %s", path)
         except Exception as exc:  # noqa: BLE001 - one format failing must not stop the others
             log.error("%s (%s-page) failed: %s", kind, pages, exc)

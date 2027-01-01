@@ -4,7 +4,7 @@ An AI agent that writes a daily market brief for the **Dhaka Stock Exchange (DSE
 
 ![Python](https://img.shields.io/badge/Python-3.11-blue) ![LLM](https://img.shields.io/badge/LLM-Gemini%20%7C%20Claude%20%7C%20Ollama-orange) ![Streamlit](https://img.shields.io/badge/Dashboard-Streamlit-red) ![Daily run](https://github.com/nazrulislam3626/DSE-AI-Agent/actions/workflows/daily_dse_pipeline.yml/badge.svg)
 
-![Streamlit dashboard for 15 Dec 2026](docs/dashboard.png)
+![Market overview for 30 Dec 2026](docs/dashboard.png)
 
 ## Problem
 
@@ -17,8 +17,9 @@ DSE publishes prices and hundreds of disclosures (dividends, AGM dates, regulato
 3. **Regulatory updates** (`regulatory.py`). BSEC and DSE press releases, rules, orders, directives, draft rules, approvals, and the IPO, QIO and rights issue lists.
 4. **Investigate** (`agent.py`). Gemini or Claude receives the pre-computed JSON and can call two tools: technicals (RSI-14 with Wilder smoothing, volume ratio) and company news lookup. The system prompt requires every figure in the brief to come from the JSON or a tool output, which keeps the model from inventing numbers.
 5. **Publish** (`dashboard.py`, GitHub Actions). The brief is saved as Markdown, committed back to the repo by the daily workflow, and shown in a Streamlit dashboard with price charts and news.
-6. **Rank** (`stock_scoring_engine.py`). Fixed, published rules score every share and list up to ten candidates with a signal, the evidence for and against, and a stop. See [Investment engine](#investment-engine).
-7. **Infographic** (`infographic.py`). An A4 summary of the same data, as one page or two, made every day as PDF, Word and PNG.
+6. **Overview** (`market_period.py`, `market_view.py`). Measures the market over a day, a week, 15 days, a month, a quarter and half a year. See [Market overview](#market-overview).
+7. **Rank** (`stock_scoring_engine.py`). Fixed, published rules score every share and list up to ten candidates with a signal, the evidence for and against, and a stop. See [Investment engine](#investment-engine).
+8. **Infographic** (`infographic.py`). An A4 summary of the same data, as one page or two, made every day as PDF, Word and PNG.
 
 ## Results: one-day backtest
 
@@ -106,6 +107,16 @@ python -m pytest tests            # pip install pytest first
 
 **Public copies.** `STOCK_SIGNALS` turns named signals `on` or `off`. They are on by default on your own computer and off in GitHub Actions and on Streamlit Community Cloud. To turn them on there, add a repository variable (Actions) and an app secret (Streamlit) named `STOCK_SIGNALS` with the value `on`. Check first whether publishing them needs registration under the BSEC (Research Analysis) Rules, 2013.
 
+## Market overview
+
+The **Period** control on the **Market overview** page sets all three tabs: **Commentary**, **Sector flows** and **Infographic**. A period ends on the chosen trading date and covers calendar time: a week is every session after the same weekday of the week before. Changes run from the last close before the period. Turnover and trades are averages per session, compared with the same length of time before.
+
+- **Commentary:** DSEX, DS30, DSES, turnover, trades, market value, shares that rose and fell, a table of every index over every period, and market health: the median share, shares ahead of DSEX, trade in rising shares, the share of the ten busiest, shares above their 20-session average, volatility, the largest fall from a peak, turnover rate and average trade.
+- **Sector flows:** a sector map, each sector's share of trade and how it changed, and price change over every period.
+- **Needs company figures (the PC only):** market P/E, and the shares that lifted or weighed on market value. The P/E is our own estimate, not the one DSE publishes.
+
+**History.** DSEX closes reach back about a year. Turnover, DS30, DSES and share prices start when this project began to store them, so the longer periods say how many sessions they cover, and a comparison is shown only when at least 80% of the sessions on both sides are stored. The AI brief covers one day; text for longer periods is written from the figures by fixed rules.
+
 ## Project layout
 
 ```text
@@ -119,6 +130,7 @@ dse-ai-agent/
 ├── docs/dashboard.png                         # README screenshot
 ├── backtest/                                  # one-day backtest script, data and results
 ├── scraper.py
+├── market_period.py                           # figures over a day, week, 15 days, month, quarter, half-year
 ├── market_data.py                             # index and turnover history
 ├── regulatory.py                              # BSEC and DSE updates
 ├── agent.py
@@ -217,14 +229,16 @@ python infographic.py                                          # latest session,
 python infographic.py --date 2026-12-29 --pages 1 --formats pdf png
 ```
 
+Add `--period weekly` (or `half_month`, `monthly`, `quarterly`, `half_yearly`, `all`) for a longer period. The daily run makes the daily version.
+
 It covers the index, turnover, breadth, movers, sectors, company news, BSEC and DSE updates, and what to watch. There are two versions:
 
-- **1 page:** a KPI strip (DSEX, DSES, DS30, turnover, market cap, trades), two charts, the top fives, and the three main news items, updates and watch points. Files end in `_1page`.
+- **1 page:** two rows of KPIs, two charts, the top fives, and the three main news items, updates and watch points. Files end in `_1page`.
 - **2 pages:** the full report, with six news items and six regulatory updates.
 
 There are three ways to get it:
 
-- **Dashboard:** the **Infographic** tab on the **Market overview** page shows it for the selected date. Choose 1 page or 2 pages in the **Version** list; the download buttons follow that choice.
+- **Dashboard:** the **Infographic** tab on the **Market overview** page shows it for the selected date and period. Choose 1 page or 2 pages in the **Version** list; the download buttons follow that choice.
 - **Windows PC:** `run_daily.py` saves the files in `dashboard_output/` after each daily run.
 - **GitHub Actions:** open a run and download `dse-infographic` under **Artifacts** (kept for 90 days). You need to be signed in to GitHub.
 
