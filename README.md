@@ -115,6 +115,8 @@ The **Period** control on the **Market overview** page sets all three tabs: **Co
 - **Sector flows:** a sector map, each sector's share of trade and how it changed, and price change over every period.
 - **Needs company figures (the PC only):** market P/E, and the shares that lifted or weighed on market value. The P/E is our own estimate, not the one DSE publishes.
 
+- **Investor (BO) accounts** come from `data/bo_accounts.csv`, one row per count with its date and source. The tile always shows the date of the count. Add a row when CDBL publishes a newer figure.
+
 **History.** DSEX closes reach back about a year. Turnover, DS30, DSES and share prices start when this project began to store them, so the longer periods say how many sessions they cover, and a comparison is shown only when at least 80% of the sessions on both sides are stored. The AI brief covers one day; text for longer periods is written from the figures by fixed rules.
 
 ## Project layout

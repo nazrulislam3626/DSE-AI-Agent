@@ -194,6 +194,7 @@ def build_view(trades: pd.DataFrame, news: pd.DataFrame, date: str, period: str 
     f.update(period=period, v=v, periods=periods, sectors=v["sectors"], gainers=v["gainers"], losers=v["losers"], active=v["active"],
              top10_share=v["top10"], dsex_points=sorted(d for d in levels.items() if d[0] <= date))
     day = trades[trades["DATE"] == date].set_index("TRADING_CODE")
+    f["bo"] = bo_accounts(date, v["from"])
     accounts = company_data.accounts(date)
     f["pe"] = market_period.market_pe(accounts, day["CLOSEP"], day["SECTOR"])
     f["value_movers"] = market_period.value_movers(accounts, day["CLOSEP"], v["returns"])
@@ -210,6 +211,19 @@ def build_view(trades: pd.DataFrame, news: pd.DataFrame, date: str, period: str 
         n = news[(news["DATE"] >= v["from"]) & (news["DATE"] <= date) & news["NEWS"].str.contains("unusual price|unusual volume", case=False)]
         f["queried"] = sorted(set(n["TRADING_CODE"]) & set(day.index))
     return f
+
+
+def bo_accounts(date: str, start: str) -> dict[str, Any] | None:
+    """The latest count of investor (BO) accounts, and the change since the last count before the period or, if that is the same one, the count before it."""
+    rows = load_csv("bo_accounts.csv", ("DATE", "SOURCE_URL"))
+    rows = rows[(rows["DATE"] <= date)].dropna(subset=["BO_ACCOUNTS"]) if "BO_ACCOUNTS" in rows else rows.iloc[:0]
+    if rows.empty:
+        return None
+    last, older = rows.iloc[-1], rows.iloc[:-1]
+    before = older[older["DATE"] < start].tail(1) if len(older) else older
+    old = before.iloc[0] if len(before) else None
+    return {"date": last["DATE"], "count": int(last["BO_ACCOUNTS"]), "url": last["SOURCE_URL"], "since": old["DATE"] if old is not None else None,
+            "chg": _pct(float(last["BO_ACCOUNTS"]), float(old["BO_ACCOUNTS"])) if old is not None else None}
 
 
 def coverage_note(f: dict[str, Any]) -> str:
@@ -465,6 +479,7 @@ CSS = """
 .dse .meta{font-size:13px;color:#c3d1f0;text-align:right}.dse .meta b{color:#fff}
 .dse .in{padding:20px 30px 22px;display:flex;flex-direction:column;gap:18px}.dse .in>*{min-width:0}
 .dse .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(215px,46%),1fr));gap:10px}
+.dse .kpis.x5{grid-template-columns:repeat(auto-fit,minmax(min(172px,46%),1fr))}
 .dse .kpis.x3{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
 .dse .kpis>div{background:var(--soft);border-radius:8px;padding:11px 16px;min-width:0}
 .dse .kpis.q>div{background:#fff;border:1px solid var(--line)}
@@ -789,6 +804,9 @@ def kpis(f: dict[str, Any]) -> dict[str, dict[str, Any]]:
         add("velocity", "Turnover rate", f"{v['velocity']:.0f}%", "of market value, yearly pace")
     if v["ticket"]:
         add("ticket", "Average trade", f"Tk {v['ticket']:,.0f}", "value of one trade")
+    if f["bo"]:
+        b = f["bo"]
+        add("bo", "Investor (BO) accounts", f"{b['count'] / 1e5:,.2f} lakh", f"CDBL, {day_label(b['date'], True)}" + (f"; change since {day_label(b['since'], True)}" if b["since"] else ""), b["chg"])
     if f["pe"]:
         add("pe", "Market P/E", f"{f['pe'][0]:.1f}", f"our estimate from {f['pe'][1]} companies")
     return out
@@ -807,7 +825,7 @@ def breadth_bar(f: dict[str, Any]) -> str:
 
 
 HEADLINE_KPIS = ("dsex", "turnover", "mcap", "ds30", "dses", "trades", "ytd")
-HEALTH_KPIS = ("median", "beat", "money", "top10", "above20", "volatility", "drawdown", "limit", "pe", "velocity", "ticket")  # the first eight with data
+HEALTH_KPIS = ("median", "beat", "money", "top10", "above20", "volatility", "drawdown", "limit", "bo", "pe", "velocity", "ticket")  # the first eight with data, or ten
 
 
 def _cell(x: float | None, limit: float, on: bool, nd: int = 1) -> str:
@@ -881,7 +899,9 @@ def commentary_html(f: dict[str, Any], markdown: str | None) -> str:
                f'{breadth_bar(f)}</div>')
     tiles = [_tile(numbers[k]) for k in HEADLINE_KPIS if k in numbers]
     tiles.insert(min(3, len(tiles)), breadth)
-    health = "".join(_tile(numbers[k]) for k in [k for k in HEALTH_KPIS if k in numbers][:8])
+    shown = [k for k in HEALTH_KPIS if k in numbers]
+    shown = shown[:10 if len(shown) >= 10 else 8]
+    health = "".join(_tile(numbers[k]) for k in shown)
     charts = "".join(f'<div class="panel"><div class="pt"><span>{t}</span><span class="n">{n}</span></div>{svg}</div>' for t, n, svg in chart_panels(f))
     lists = lambda items: "".join(f"<li>{_rich(i)}</li>" for i in items[:5])  # noqa: E731
     notes = "".join(f'<details><summary>{_rich(title)}</summary><div class="tx">{_paras(text)}</div></details>' for title, text in p["notes"])
@@ -889,6 +909,7 @@ def commentary_html(f: dict[str, Any], markdown: str | None) -> str:
     if (model := re.search(r"· model: ([^·]+) ·", markdown or "")) and not note:
         note = f"Text written by an AI model, {html.escape(model.group(1))}, and not reviewed. The tiles, tables and charts are calculated from DSE data."
     gap = coverage_note(f)
+    bo = f' BO accounts: CDBL data, <a href="{html.escape(f["bo"]["url"])}" target="_blank" rel="noopener">source</a>.' if f["bo"] else ""
     since = f"since {day_label(v['stock_from'])}" if not v["complete"] else "on the day" if daily else span_label(f)
     return _frame(
         _header(f"{v['title']} market commentary · DSE", html.escape(p["headline"]), _rich(p["subhead"]), _meta(f)),
@@ -897,7 +918,7 @@ def commentary_html(f: dict[str, Any], markdown: str | None) -> str:
         f'<div><div class="gt">Performance by period<span class="n">change to {day_label(f["date"])}; a dash means too few sessions are stored</span></div>'
         f'{heat_table(f, "", performance_rows(f))}</div>',
         f'<div class="sec"><div class="st"><i>A</i>{_rich(p["A"][0])}</div>{_long(p["A"][1])}<div class="two">{charts}</div></div>',
-        f'<div><div class="gt">Market health<span class="n">how widely and how fast the market moved</span></div><div class="kpis q">{health}</div></div>',
+        f'<div><div class="gt">Market health<span class="n">how widely and how fast the market moved</span></div><div class="kpis q{" x5" if len(shown) == 10 else ""}">{health}</div></div>',
         f'<div class="sec"><div class="st"><i>B</i>{_rich(p["B"][0])}</div>{_long(p["B"][1])}<div class="thr">'
         f'{_movers_panel("Top gainers", since, f["gainers"], "PCT_CHANGE")}{_movers_panel("Weakest", since, f["losers"], "PCT_CHANGE")}'
         f'{_movers_panel("Most traded", "Tk crore" if daily else "Tk crore a session", f["active"], "VALUE_MN")}</div>{_value_panels(f)}</div>',
@@ -906,7 +927,7 @@ def commentary_html(f: dict[str, Any], markdown: str | None) -> str:
         f'<div><div class="lh c">Be cautious</div><ul>{lists(p.get("caution", []))}</ul></div></div></div>',
         f'<div class="bl"><b class="t">Bottom line</b>{_rich(p["bottom"])}</div>', f"<div>{notes}</div>" if notes else "",
         _footer(f"{note} Source: Dhaka Stock Exchange. Turnover, trades and indices cover the whole exchange; "
-                + ("sector and share figures cover the main board." if daily else "share counts, sector and share figures cover the main board. Dividends are not included in price changes.")))
+                + ("sector and share figures cover the main board." if daily else "share counts, sector and share figures cover the main board. Dividends are not included in price changes.") + bo))
 
 
 def sectors_html(f: dict[str, Any]) -> str:

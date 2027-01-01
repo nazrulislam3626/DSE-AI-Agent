@@ -112,3 +112,13 @@ def test_pages_work_without_market_files(world):  # noqa: F811
 def test_file_names():
     assert infographic.file_name("2026-12-30", "pdf") == "dse_infographic_2026-12-30.pdf"
     assert infographic.file_name("2026-12-30", "png", 1, "weekly") == "dse_infographic_2026-12-30_weekly_1page.png"
+
+
+def test_bo_accounts_show_their_own_date(tmp_path, monkeypatch):
+    monkeypatch.setattr(mv, "DATA_DIR", tmp_path)
+    assert mv.bo_accounts("2026-12-30", "2026-12-24") is None
+    (tmp_path / "bo_accounts.csv").write_text("DATE,BO_ACCOUNTS,SOURCE_URL\n2026-06-30,1000,x\n2026-11-30,1100,x\n2026-12-28,1210,x\n")
+    week, half = mv.bo_accounts("2026-12-30", "2026-12-24"), mv.bo_accounts("2026-12-30", "2026-07-01")
+    assert (week["count"], week["date"], week["since"], week["chg"]) == (1210, "2026-12-28", "2026-11-30", pytest.approx(10))
+    assert half["since"] == "2026-06-30" and half["chg"] == pytest.approx(21)
+    assert mv.bo_accounts("2026-07-15", "2026-07-15") == {"date": "2026-06-30", "count": 1000, "url": "x", "since": None, "chg": None}
