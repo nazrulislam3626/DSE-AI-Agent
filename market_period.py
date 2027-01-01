@@ -181,15 +181,16 @@ class Market:
 
 
 def market_pe(accounts: dict[str, dict], prices: pd.Series, sectors: pd.Series) -> tuple[float, int] | None:
-    """Market value divided by earnings, loss-makers included, for companies with both figures stored. Funds are left out."""
+    """Market value divided by last audited earnings, for companies that made a profit. Funds are left out.
+    A few very large bank losses would otherwise cancel most of the market's profit and make the ratio meaningless."""
     worth = earned = 0.0
     count = 0
     for code, a in accounts.items():
-        eps, shares, price = a.get("EPS_TTM"), a.get("SHARES_MN"), prices.get(code)
-        if eps is None or not shares or not price or price != price or sectors.get(code) == "MutFund":
+        eps, shares, price = a.get("EPS_AUDITED"), a.get("SHARES_MN"), prices.get(code)
+        if not eps or eps <= 0 or not shares or not price or price != price or sectors.get(code) == "MutFund":
             continue
         worth, earned, count = worth + price * shares, earned + eps * shares, count + 1
-    return (worth / earned, count) if count >= 100 and earned > 0 else None
+    return (worth / earned, count) if count >= 100 else None
 
 
 def value_movers(accounts: dict[str, dict], prices: pd.Series, returns: pd.Series, count: int = 5) -> tuple[list[dict], list[dict]] | None:

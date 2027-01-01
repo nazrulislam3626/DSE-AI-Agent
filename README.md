@@ -113,7 +113,7 @@ The **Period** control on the **Market overview** page sets all three tabs: **Co
 
 - **Commentary:** DSEX, DS30, DSES, turnover, trades, market value, shares that rose and fell, a table of every index over every period, and market health: the median share, shares ahead of DSEX, trade in rising shares, the share of the ten busiest, shares above their 20-session average, volatility, the largest fall from a peak, turnover rate and average trade.
 - **Sector flows:** a sector map, each sector's share of trade and how it changed, and price change over every period.
-- **Needs company figures (the PC only):** market P/E, and the shares that lifted or weighed on market value. The P/E is our own estimate, not the one DSE publishes.
+- **Needs company figures (the PC only):** market P/E, and the shares that lifted or weighed on market value. The P/E is our own estimate, not the one DSE publishes: market value divided by last audited earnings, for companies that made a profit. Funds and loss-making companies are left out. If no company figures were stored by the chosen date, the page uses those stored in the week after and says so; the ranking engine never does this.
 
 - **Investor (BO) accounts** come from `data/bo_accounts.csv`, one row per count with its date and source. The tile always shows the date of the count. Add a row when CDBL publishes a newer figure.
 
